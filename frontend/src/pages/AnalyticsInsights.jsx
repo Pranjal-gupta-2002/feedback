@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../api/client';
-import StaffToolbar from '../components/StaffToolbar';
 import { useStaffAuth } from '../context/useStaffAuth';
 import { APP_CONFIG, UI_TEXT } from '../constants';
 import {
@@ -88,7 +87,7 @@ const CustomTrafficTooltip = ({ active, payload }) => {
   return null;
 };
 
-export default function AnalyticsInsights({ showToast }) {
+export default function AnalyticsInsights({ showToast, onPendingCountChange }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -108,7 +107,10 @@ export default function AnalyticsInsights({ showToast }) {
     (async () => {
       try {
         const res = await api.getAnalyticsOverview();
-        if (!cancelled) setData(res);
+        if (!cancelled) {
+          setData(res);
+          onPendingCountChange?.(res?.pending_count || 0);
+        }
       } catch (err) {
         if (cancelled) return;
         console.error(err);
@@ -125,7 +127,7 @@ export default function AnalyticsInsights({ showToast }) {
     return () => {
       cancelled = true;
     };
-  }, [refreshTick, showToast, logout]);
+  }, [refreshTick, showToast, logout, onPendingCountChange]);
 
   const handleRefresh = () => {
     setLoading(true);
@@ -224,10 +226,6 @@ export default function AnalyticsInsights({ showToast }) {
 
   return (
     <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 space-y-6">
-      
-      {/* Staff Portal Toolbar */}
-      <StaffToolbar pendingCount={data.pending_count || 0} />
-
       {/* ============================================================== */}
       {/* 1. TOP EXECUTIVE HEADER WITH RANGE SELECTOR & CSV EXPORT */}
       {/* ============================================================== */}

@@ -6,6 +6,7 @@ import AdminModerationQueue from './pages/AdminModerationQueue';
 import AnalyticsInsights from './pages/AnalyticsInsights';
 import StaffPasswordModal from './components/StaffPasswordModal';
 import StaffGateScreen from './components/StaffGateScreen';
+import StaffToolbar from './components/StaffToolbar';
 import Toast from './components/Toast';
 import StaffAuthProvider from './context/StaffAuthContext';
 import { useStaffAuth } from './context/useStaffAuth';
@@ -22,7 +23,9 @@ function ProtectedStaffRoute({ children, targetPath, showToast }) {
 }
 
 function MainAppLayout() {
+  const { isAuthenticated } = useStaffAuth();
   const [searchQuery, setSearchQuery] = useState('');
+  const [pendingCount, setPendingCount] = useState(0);
   const [toast, setToast] = useState(null);
 
   useEffect(() => {
@@ -47,6 +50,7 @@ function MainAppLayout() {
 
       {/* Main Content Area with Routing */}
       <main className="flex-1 pt-24 sm:pt-28 pb-12 w-full overflow-x-hidden">
+        {isAuthenticated && <StaffToolbar pendingCount={pendingCount} />}
         <Routes>
           {/* Public Route: Feed */}
           <Route 
@@ -79,6 +83,7 @@ function MainAppLayout() {
                   showToast={showToast}
                   searchQuery={searchQuery}
                   onSearch={setSearchQuery}
+                  onPendingCountChange={setPendingCount}
                 />
               </ProtectedStaffRoute>
             } 
@@ -89,7 +94,10 @@ function MainAppLayout() {
             path={ROUTES.ANALYTICS}
             element={
               <ProtectedStaffRoute targetPath={ROUTES.ANALYTICS} showToast={showToast}>
-                <AnalyticsInsights showToast={showToast} />
+                <AnalyticsInsights
+                  showToast={showToast}
+                  onPendingCountChange={setPendingCount}
+                />
               </ProtectedStaffRoute>
             } 
           />

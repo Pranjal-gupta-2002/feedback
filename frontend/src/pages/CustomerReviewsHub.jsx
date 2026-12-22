@@ -185,7 +185,7 @@ export default function CustomerReviewsHub({ showToast, searchQuery = '', onSear
   };
 
   return (
-    <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-4 space-y-4">
+    <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 space-y-4">
 
       {/* Upfront Community Wear-Test Callout with Resembling UI */}
       <div className="bg-gradient-to-r from-purple-50/90 via-white to-purple-50/60 rounded-2xl border border-purple-200/90 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">

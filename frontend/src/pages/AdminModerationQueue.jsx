@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { api } from '../api/client';
-import StaffToolbar from '../components/StaffToolbar';
 import EditReviewModal from '../components/EditReviewModal';
 import CustomDropdown from '../components/CustomDropdown';
 import { useDebounce } from '../hooks/useDebounce';
@@ -9,7 +8,7 @@ import { PAGINATION, REVIEW_LIMITS, SEARCH_CONFIG, STAFF_CONFIG, UI_TEXT } from 
 
 const QUEUE_PAGE_SIZE = PAGINATION.queuePageSize;
 
-export default function AdminModerationQueue({ showToast, onQueueUpdated, searchQuery = '', onSearch }) {
+export default function AdminModerationQueue({ showToast, onQueueUpdated, onPendingCountChange, searchQuery = '', onSearch }) {
   const [activeTab, setActiveTab] = useState('pending');
   const [data, setData] = useState({ metrics: {}, reviews: [] });
   const [loading, setLoading] = useState(true);
@@ -75,6 +74,7 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
         setData(res);
         setSelectedIds([]);
         setHasMore((res?.reviews || []).length >= QUEUE_PAGE_SIZE);
+        onPendingCountChange?.(res?.metrics?.pending_count || 0);
       } catch (err) {
         if (cancelled) return;
         console.error(err);
@@ -91,7 +91,7 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
     return () => {
       cancelled = true;
     };
-  }, [activeTab, debouncedSearch, selectedRating, refreshTick, showToast, logout]);
+  }, [activeTab, debouncedSearch, selectedRating, refreshTick, showToast, logout, onPendingCountChange]);
 
   // Load next page of moderation queue items (Infinite Scroll)
   const loadMoreQueue = useCallback(async () => {
@@ -243,10 +243,6 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
 
   return (
     <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 space-y-4 overflow-x-hidden">
-      
-      {/* Staff Portal Toolbar */}
-      <StaffToolbar pendingCount={metrics.pending_count || 0} />
-
       {/* Top Header & Metrics Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 sm:p-5 rounded-2xl sm:rounded-3xl border border-purple-200/80 shadow-[0_4px_24px_rgba(81,34,254,0.06)]">
         <div>

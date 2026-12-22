@@ -8,33 +8,46 @@ export default function StaffToolbar({ pendingCount = 0 }) {
 
   const isModeration = location.pathname.startsWith(ROUTES.MODERATION);
   const isAnalytics = location.pathname.startsWith(ROUTES.ANALYTICS);
+  const isFeed = !isModeration && !isAnalytics;
+
+  const tabClass = (active) =>
+    `h-9 sm:h-8.5 px-2.5 sm:px-3.5 rounded-xl text-[11px] sm:text-xs font-bold leading-none transition-all inline-flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap ${
+      active
+        ? 'bg-gradient-to-r from-[#5122fe] to-[#7b4eff] text-white shadow-sm shadow-[#5122fe]/30'
+        : 'text-purple-900/75 hover:text-purple-950 hover:bg-purple-50'
+    }`;
 
   return (
-    <div className="w-full max-w-7xl mx-auto mb-4 bg-white/95 backdrop-blur-md p-3 sm:p-3.5 rounded-2xl sm:rounded-3xl border border-purple-200/90 shadow-[0_4px_20px_rgba(81,34,254,0.06)] flex flex-col md:flex-row md:items-center justify-between gap-3">
-      {/* Left: Staff Badge & Section Switcher */}
-      <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2">
-        <span className="text-[10px] font-extrabold uppercase tracking-widest text-[#5122fe] bg-purple-100/90 px-3 py-1.5 rounded-xl border border-purple-200 flex items-center gap-1.5 shadow-2xs">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#5122fe] animate-pulse"></span>
-          {STAFF_CONFIG.portalLabel}
-        </span>
+    <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-2 pb-1 flex justify-start">
+      <div className="w-full sm:w-fit bg-white/95 backdrop-blur-md p-1.5 rounded-2xl border border-purple-200/90 shadow-[0_4px_18px_rgba(81,34,254,0.08)] flex flex-col sm:flex-row sm:items-center gap-1.5">
+        {/* Staff Portal Label */}
+        <div className="hidden sm:inline-flex items-center gap-2 px-2.5 h-8.5 rounded-xl bg-purple-50/80 text-purple-950 shrink-0">
+          <span className="relative flex h-2 w-2">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#5122fe] opacity-55" />
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-[#5122fe]" />
+          </span>
+          <span className="text-[10px] font-extrabold uppercase tracking-wider whitespace-nowrap">
+            {STAFF_CONFIG.portalLabel}
+          </span>
+        </div>
 
-        {/* Navigation Tabs between Moderation & Analytics */}
-        <div className="flex items-center bg-purple-50 p-1 rounded-xl border border-purple-200 text-xs">
+        <span className="hidden sm:block h-5 w-px bg-purple-200/80 mx-0.5 shrink-0" />
+
+        {/* Unified Navigation Tabs */}
+        <nav className="grid grid-cols-3 sm:inline-flex items-center gap-1" aria-label="Staff navigation">
           <button
             type="button"
             onClick={() => navigate(ROUTES.MODERATION)}
-            className={`px-2.5 sm:px-3 py-1.5 rounded-lg font-bold transition-all flex items-center gap-1.5 cursor-pointer text-xs ${
-              isModeration 
-                ? 'bg-gradient-to-r from-[#5122fe] to-[#7b4eff] text-white shadow-xs' 
-                : 'text-purple-900/70 hover:text-purple-950 hover:bg-white/60'
-            }`}
+            className={tabClass(isModeration)}
           >
-            <span className="material-symbols-outlined text-[15px]">verified_user</span>
-            <span>Queue</span>
+            <span className="material-symbols-outlined text-[15px] leading-none">admin_panel_settings</span>
+            <span>Admin</span>
             {pendingCount > 0 && (
-              <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-bold ${
-                isModeration ? 'bg-white/20 text-white' : 'bg-purple-200 text-purple-900'
-              }`}>
+              <span
+                className={`min-w-[17px] h-[17px] px-1 inline-flex items-center justify-center rounded-full text-[9px] font-bold leading-none ${
+                  isModeration ? 'bg-white/25 text-white' : 'bg-purple-100 text-[#5122fe]'
+                }`}
+              >
                 {pendingCount}
               </span>
             )}
@@ -43,28 +56,22 @@ export default function StaffToolbar({ pendingCount = 0 }) {
           <button
             type="button"
             onClick={() => navigate(ROUTES.ANALYTICS)}
-            className={`px-2.5 sm:px-3 py-1.5 rounded-lg font-bold transition-all flex items-center gap-1.5 cursor-pointer text-xs ${
-              isAnalytics 
-                ? 'bg-gradient-to-r from-[#5122fe] to-[#7b4eff] text-white shadow-xs' 
-                : 'text-purple-900/70 hover:text-purple-950 hover:bg-white/60'
-            }`}
+            className={tabClass(isAnalytics)}
           >
-            <span className="material-symbols-outlined text-[15px]">insights</span>
+            <span className="material-symbols-outlined text-[15px] leading-none">insights</span>
             <span>Analytics</span>
           </button>
-        </div>
-      </div>
 
-      {/* Right: Return to Store Feed */}
-      <div className="flex items-center justify-end pt-2 sm:pt-0 border-t sm:border-t-0 border-purple-100">
-        <button
-          type="button"
-          onClick={() => navigate(ROUTES.HOME)}
-          className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-900 text-xs font-semibold border border-purple-200 transition-colors cursor-pointer text-center"
-        >
-          <span className="material-symbols-outlined text-[15px] text-[#5122fe]">storefront</span>
-          <span className="truncate">Public Feed</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => navigate(ROUTES.HOME)}
+            className={tabClass(isFeed)}
+          >
+            <span className="material-symbols-outlined text-[15px] leading-none">storefront</span>
+            <span className="hidden sm:inline">Public Feed</span>
+            <span className="sm:hidden">Feed</span>
+          </button>
+        </nav>
       </div>
     </div>
   );
