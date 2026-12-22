@@ -74,11 +74,11 @@ function MainAppLayout() {
             } 
           />
 
-          {/* Protected Route: Moderation Queue */}
+          {/* Protected Route: Admin */}
           <Route 
-            path={ROUTES.MODERATION}
+            path={ROUTES.ADMIN}
             element={
-              <ProtectedStaffRoute targetPath={ROUTES.MODERATION} showToast={showToast}>
+              <ProtectedStaffRoute targetPath={ROUTES.ADMIN} showToast={showToast}>
                 <AdminModerationQueue
                   showToast={showToast}
                   searchQuery={searchQuery}

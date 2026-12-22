@@ -22,7 +22,7 @@ export const APP_CONFIG = {
 export const ROUTES = {
   HOME: '/',
   FEED: '/feed',
-  MODERATION: '/moderation',
+  ADMIN: '/admin',
   ANALYTICS: '/analytics',
 };
 

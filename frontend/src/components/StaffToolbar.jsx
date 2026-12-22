@@ -6,9 +6,9 @@ export default function StaffToolbar({ pendingCount = 0 }) {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const isModeration = location.pathname.startsWith(ROUTES.MODERATION);
+  const isAdmin = location.pathname.startsWith(ROUTES.ADMIN);
   const isAnalytics = location.pathname.startsWith(ROUTES.ANALYTICS);
-  const isFeed = !isModeration && !isAnalytics;
+  const isFeed = !isAdmin && !isAnalytics;
 
   const tabClass = (active) =>
     `h-9 sm:h-8.5 px-2.5 sm:px-3.5 rounded-xl text-[11px] sm:text-xs font-bold leading-none transition-all inline-flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap ${
@@ -37,15 +37,15 @@ export default function StaffToolbar({ pendingCount = 0 }) {
         <nav className="grid grid-cols-3 sm:inline-flex items-center gap-1" aria-label="Staff navigation">
           <button
             type="button"
-            onClick={() => navigate(ROUTES.MODERATION)}
-            className={tabClass(isModeration)}
+            onClick={() => navigate(ROUTES.ADMIN)}
+            className={tabClass(isAdmin)}
           >
             <span className="material-symbols-outlined text-[15px] leading-none">admin_panel_settings</span>
             <span>Admin</span>
             {pendingCount > 0 && (
               <span
                 className={`min-w-[17px] h-[17px] px-1 inline-flex items-center justify-center rounded-full text-[9px] font-bold leading-none ${
-                  isModeration ? 'bg-white/25 text-white' : 'bg-purple-100 text-[#5122fe]'
+                  isAdmin ? 'bg-white/25 text-white' : 'bg-purple-100 text-[#5122fe]'
                 }`}
               >
                 {pendingCount}
