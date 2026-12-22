@@ -124,10 +124,16 @@ function EditReviewForm({ onClose, review, onReviewUpdated, showToast }) {
                     key={star}
                     type="button"
                     onClick={() => setRating(star)}
-                    className="text-amber-400 hover:scale-110 transition-transform cursor-pointer"
+                    className="hover:scale-110 transition-transform cursor-pointer"
                   >
-                    <span className="material-symbols-outlined text-[20px] material-symbols-filled">
-                      {star <= rating ? 'star' : 'star_border'}
+                    <span
+                      className={`material-symbols-outlined text-[20px] ${
+                        star <= rating
+                          ? 'material-symbols-filled text-amber-400'
+                          : 'text-purple-200'
+                      }`}
+                    >
+                      star
                     </span>
                   </button>
                 ))}

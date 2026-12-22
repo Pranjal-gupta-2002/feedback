@@ -230,10 +230,17 @@ export default function CustomerReviewsHub({ showToast, searchQuery = '', onSear
                 {summary && summary.total_reviews > 0 ? summary.average_rating.toFixed(1) : '0.0'}
               </span>
               <div className="flex flex-col">
-                <div className="flex items-center text-amber-400">
+                <div className="flex items-center">
                   {[1, 2, 3, 4, 5].map((star) => (
-                    <span key={star} className="material-symbols-outlined text-[18px] material-symbols-filled">
-                      {star <= Math.round(summary?.average_rating || 0) ? 'star' : 'star_border'}
+                    <span
+                      key={star}
+                      className={`material-symbols-outlined text-[18px] ${
+                        star <= Math.round(summary?.average_rating || 0)
+                          ? 'material-symbols-filled text-amber-400'
+                          : 'text-purple-200'
+                      }`}
+                    >
+                      star
                     </span>
                   ))}
                 </div>
@@ -477,10 +484,17 @@ export default function CustomerReviewsHub({ showToast, searchQuery = '', onSear
                   </div>
 
                   <div className="flex items-center gap-2.5">
-                    <div className="flex items-center text-amber-400">
+                    <div className="flex items-center">
                       {[1, 2, 3, 4, 5].map((star) => (
-                        <span key={star} className="material-symbols-outlined text-[15px] material-symbols-filled">
-                          {star <= r.rating ? 'star' : 'star_border'}
+                        <span
+                          key={star}
+                          className={`material-symbols-outlined text-[15px] ${
+                            star <= r.rating
+                              ? 'material-symbols-filled text-amber-400'
+                              : 'text-purple-200'
+                          }`}
+                        >
+                          star
                         </span>
                       ))}
                     </div>

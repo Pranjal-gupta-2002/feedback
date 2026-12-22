@@ -285,10 +285,17 @@ export default function AnalyticsInsights({ showToast, onPendingCountChange }) {
           </div>
           <div className="border-l border-purple-100 pl-3.5 space-y-0.5">
             <div className="text-xs font-bold text-purple-950">Overall Score</div>
-            <div className="flex items-center text-amber-400 gap-0.5">
+            <div className="flex items-center gap-0.5">
               {[1, 2, 3, 4, 5].map((s) => (
-                <span key={s} className="material-symbols-outlined text-[16px] sm:text-[18px] material-symbols-filled">
-                  {s <= Math.round(data.total_reviews > 0 ? (data.average_rating || 0) : 0) ? 'star' : 'star_border'}
+                <span
+                  key={s}
+                  className={`material-symbols-outlined text-[16px] sm:text-[18px] ${
+                    s <= Math.round(data.total_reviews > 0 ? (data.average_rating || 0) : 0)
+                      ? 'material-symbols-filled text-amber-400'
+                      : 'text-purple-200'
+                  }`}
+                >
+                  star
                 </span>
               ))}
             </div>
@@ -668,10 +675,17 @@ export default function AnalyticsInsights({ showToast, onPendingCountChange }) {
               <span className="text-xs font-bold text-purple-400">/ 5.0</span>
             </div>
 
-            <div className="flex items-center text-amber-400 gap-0.5">
+            <div className="flex items-center gap-0.5">
               {[1, 2, 3, 4, 5].map((s) => (
-                <span key={s} className="material-symbols-outlined text-[18px] material-symbols-filled">
-                  {s <= Math.round(data.total_reviews > 0 ? (data.average_rating || 0) : 0) ? 'star' : 'star_border'}
+                <span
+                  key={s}
+                  className={`material-symbols-outlined text-[18px] ${
+                    s <= Math.round(data.total_reviews > 0 ? (data.average_rating || 0) : 0)
+                      ? 'material-symbols-filled text-amber-400'
+                      : 'text-purple-200'
+                  }`}
+                >
+                  star
                 </span>
               ))}
             </div>

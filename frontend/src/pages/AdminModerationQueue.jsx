@@ -523,10 +523,17 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, onPend
 
                       {/* Stars */}
                       <div className="flex items-center gap-1 mb-0.5">
-                        <div className="flex items-center text-amber-400">
+                        <div className="flex items-center">
                           {[1, 2, 3, 4, 5].map((star) => (
-                            <span key={star} className="material-symbols-outlined text-[14px] material-symbols-filled">
-                              {star <= r.rating ? 'star' : 'star_border'}
+                            <span
+                              key={star}
+                              className={`material-symbols-outlined text-[14px] ${
+                                star <= r.rating
+                                  ? 'material-symbols-filled text-amber-400'
+                                  : 'text-purple-200'
+                              }`}
+                            >
+                              star
                             </span>
                           ))}
                         </div>
