@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from .config import settings
 from .database import init_db, client, db, serialize_doc
-from .routers import reviews, moderation, analytics, metadata
+from .routers import reviews, moderation, analytics
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -30,7 +30,6 @@ app.add_middleware(
 )
 
 # Mount API routers
-app.include_router(metadata.router, prefix=settings.API_V1_STR)
 app.include_router(reviews.router, prefix=settings.API_V1_STR)
 app.include_router(moderation.router, prefix=settings.API_V1_STR)
 app.include_router(analytics.router, prefix=settings.API_V1_STR)
@@ -46,7 +45,7 @@ def healthcheck():
 
     return {
         "status": "healthy" if mongo_status == "connected" else "degraded",
-        "service": "PulseReview Enterprise API",
+        "service": "ForzaaCleat Review API",
         "database": "MongoDB",
         "database_status": mongo_status,
         "database_name": settings.DATABASE_NAME,
@@ -56,5 +55,5 @@ def healthcheck():
 @app.get("/")
 def root():
     return {
-        "message": "Welcome to PulseReview API backed by MongoDB. Explore /docs for OpenAPI specs."
+        "message": "Welcome to ForzaaCleat Review API backed by MongoDB. Explore /docs for OpenAPI specs."
     }

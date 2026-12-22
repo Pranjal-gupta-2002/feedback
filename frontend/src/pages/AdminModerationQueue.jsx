@@ -1,12 +1,13 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { api } from '../api/client';
 import StaffToolbar from '../components/StaffToolbar';
 import EditReviewModal from '../components/EditReviewModal';
 import CustomDropdown from '../components/CustomDropdown';
 import { useDebounce } from '../hooks/useDebounce';
-import { throttle } from '../utils/throttle';
+import { useStaffAuth } from '../context/useStaffAuth';
+import { PAGINATION, REVIEW_LIMITS, SEARCH_CONFIG, STAFF_CONFIG, UI_TEXT } from '../constants';
 
-const QUEUE_PAGE_SIZE = 8;
+const QUEUE_PAGE_SIZE = PAGINATION.queuePageSize;
 
 export default function AdminModerationQueue({ showToast, onQueueUpdated, searchQuery = '', onSearch }) {
   const [activeTab, setActiveTab] = useState('pending');
@@ -17,10 +18,6 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
   const sentinelRef = useRef(null);
   const [selectedIds, setSelectedIds] = useState([]);
   const [localSearch, setLocalSearch] = useState('');
-  const [products, setProducts] = useState([]);
-  const [channels, setChannels] = useState([]);
-  const [selectedSku, setSelectedSku] = useState('');
-  const [selectedChannel, setSelectedChannel] = useState('');
   const [selectedRating, setSelectedRating] = useState(null);
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
   const [targetReviewId, setTargetReviewId] = useState(null);
@@ -29,50 +26,29 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editingReview, setEditingReview] = useState(null);
 
+  const { logout } = useStaffAuth();
+  const [refreshTick, setRefreshTick] = useState(0);
+
   const handleClearSearch = () => {
     setLocalSearch('');
     onSearch?.('');
   };
 
-  useEffect(() => {
-    let isMounted = true;
-    api.getMetadata()
-      .then((meta) => {
-        if (!isMounted) return;
-        if (meta?.products) setProducts(meta.products);
-        if (meta?.channels) setChannels(meta.channels);
-      })
-      .catch((err) => console.error('Failed to load queue metadata:', err));
-    return () => { isMounted = false; };
-  }, []);
+  const handleSelectTab = (tab) => {
+    if (tab === activeTab) return;
+    setLoading(true);
+    setActiveTab(tab);
+  };
 
-  const distinctProducts = useMemo(() => {
-    const map = new Map();
-    products.forEach((p) => {
-      if (p.sku) map.set(p.sku, { sku: p.sku, name: p.name || p.sku });
-    });
-    (data.reviews || []).forEach((r) => {
-      if (r.sku && !map.has(r.sku)) {
-        map.set(r.sku, { sku: r.sku, name: r.product_name || r.sku });
-      }
-    });
-    return Array.from(map.values());
-  }, [products, data.reviews]);
+  const handleSelectRating = (val) => {
+    setLoading(true);
+    setSelectedRating(val ? Number(val) : null);
+  };
 
-  const distinctChannels = useMemo(() => {
-    const set = new Set([...channels, 'Direct Web', 'Retail Store', 'Mobile App', 'In-App iOS']);
-    (data.reviews || []).forEach((r) => { if (r.channel) set.add(r.channel); });
-    return Array.from(set).filter(Boolean);
-  }, [channels, data.reviews]);
-
-  const formatProductLabel = (p) => {
-    const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : '');
-    const brand = cap(p.sku);
-    const model = cap(p.name);
-    if (brand && model && brand.toLowerCase() !== model.toLowerCase()) {
-      return `${brand} • ${model}`;
-    }
-    return model || brand || 'Unknown Shoe';
+  const handleRefresh = () => {
+    setLoading(true);
+    setRefreshTick((t) => t + 1);
+    onQueueUpdated?.();
   };
 
   const handleOpenEdit = (review) => {
@@ -81,107 +57,57 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
   };
 
   const effectiveSearch = searchQuery || localSearch;
-  const debouncedSearch = useDebounce(effectiveSearch, 350);
+  const debouncedSearch = useDebounce(effectiveSearch, SEARCH_CONFIG.debounceMs);
+  const reviewsLength = (data.reviews || []).length;
 
-  const loadQueue = async () => {
-    try {
-      setLoading(true);
-      let res;
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
       try {
-        res = await api.getModerationQueue({
+        const res = await api.getModerationQueue({
           tab: activeTab,
           search: debouncedSearch || undefined,
-          sku: selectedSku || undefined,
-          channel: selectedChannel || undefined,
           rating: selectedRating !== null ? selectedRating : undefined,
           limit: QUEUE_PAGE_SIZE,
           offset: 0
         });
-      } catch (queueErr) {
-        // Fallback for deployed backend where tab=rejected regex might not be deployed yet
-        if (activeTab === 'rejected') {
-          const allRes = await api.getModerationQueue({
-            tab: 'all',
-            search: debouncedSearch || undefined,
-            sku: selectedSku || undefined,
-            channel: selectedChannel || undefined,
-            rating: selectedRating !== null ? selectedRating : undefined,
-            limit: QUEUE_PAGE_SIZE,
-            offset: 0
-          });
-          const allReviews = allRes.reviews || [];
-          const rejectedReviews = allReviews.filter(r => r.status === 'rejected');
-          res = {
-            ...allRes,
-            reviews: rejectedReviews,
-            metrics: {
-              ...allRes.metrics,
-              rejected_count: rejectedReviews.length
-            }
-          };
+        if (cancelled) return;
+        setData(res);
+        setSelectedIds([]);
+        setHasMore((res?.reviews || []).length >= QUEUE_PAGE_SIZE);
+      } catch (err) {
+        if (cancelled) return;
+        console.error(err);
+        if (err.status === 401) {
+          showToast?.('Staff session expired. Please sign in again.', 'error');
+          logout();
         } else {
-          throw queueErr;
+          showToast?.('Error loading moderation queue', 'error');
         }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-
-      if (res && res.metrics && res.metrics.rejected_count === undefined) {
-        const rejectedEstimate = Math.max(0, (res.metrics.total_count || 0) - (res.metrics.pending_count || 0) - (res.metrics.approved_count || 0));
-        res.metrics.rejected_count = rejectedEstimate;
-      }
-
-      setData(res);
-      setSelectedIds([]);
-      const loadedCount = (res?.reviews || []).length;
-      setHasMore(loadedCount >= QUEUE_PAGE_SIZE);
-    } catch (err) {
-      console.error(err);
-      showToast?.('Error loading moderation queue', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadQueue();
-  }, [activeTab, debouncedSearch, selectedSku, selectedChannel, selectedRating]);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, debouncedSearch, selectedRating, refreshTick, showToast, logout]);
 
   // Load next page of moderation queue items (Infinite Scroll)
   const loadMoreQueue = useCallback(async () => {
     if (loading || loadingMore || !hasMore) return;
     try {
       setLoadingMore(true);
-      const currentOffset = (data.reviews || []).length;
-      let nextBatch = [];
+      const res = await api.getModerationQueue({
+        tab: activeTab,
+        search: debouncedSearch || undefined,
+        rating: selectedRating !== null ? selectedRating : undefined,
+        limit: QUEUE_PAGE_SIZE,
+        offset: reviewsLength
+      });
+      const nextBatch = res?.reviews || [];
 
-      try {
-        const res = await api.getModerationQueue({
-          tab: activeTab,
-          search: debouncedSearch || undefined,
-          sku: selectedSku || undefined,
-          channel: selectedChannel || undefined,
-          rating: selectedRating !== null ? selectedRating : undefined,
-          limit: QUEUE_PAGE_SIZE,
-          offset: currentOffset
-        });
-        nextBatch = res?.reviews || [];
-      } catch (queueErr) {
-        if (activeTab === 'rejected') {
-          const allRes = await api.getModerationQueue({
-            tab: 'all',
-            search: debouncedSearch || undefined,
-            sku: selectedSku || undefined,
-            channel: selectedChannel || undefined,
-            rating: selectedRating !== null ? selectedRating : undefined,
-            limit: QUEUE_PAGE_SIZE,
-            offset: currentOffset
-          });
-          nextBatch = (allRes?.reviews || []).filter(r => r.status === 'rejected');
-        } else {
-          throw queueErr;
-        }
-      }
-
-      if (!nextBatch || nextBatch.length === 0) {
+      if (nextBatch.length === 0) {
         setHasMore(false);
       } else {
         setData(prev => {
@@ -199,32 +125,16 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
       }
     } catch (err) {
       console.error('Failed to load more queue items:', err);
+      if (err.status === 401) {
+        showToast?.('Staff session expired. Please sign in again.', 'error');
+        logout();
+      }
     } finally {
       setLoadingMore(false);
     }
-  }, [loading, loadingMore, hasMore, (data.reviews || []).length, activeTab, debouncedSearch, selectedSku, selectedChannel, selectedRating]);
+  }, [loading, loadingMore, hasMore, reviewsLength, activeTab, debouncedSearch, selectedRating, showToast, logout]);
 
-  // Throttled window scroll listener for infinite scroll
-  useEffect(() => {
-    if (!hasMore || loading || loadingMore) return;
-
-    const handleScroll = throttle(() => {
-      const scrollPosition = window.innerHeight + window.scrollY;
-      const threshold = document.documentElement.scrollHeight - 350;
-
-      if (scrollPosition >= threshold) {
-        loadMoreQueue();
-      }
-    }, 250);
-
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => {
-      handleScroll.cancel();
-      window.removeEventListener('scroll', handleScroll);
-    };
-  }, [hasMore, loading, loadingMore, loadMoreQueue]);
-
-  // Throttled IntersectionObserver on sentinel
+  // IntersectionObserver on sentinel for infinite scroll
   useEffect(() => {
     const sentinel = sentinelRef.current;
     if (!sentinel || !hasMore || loading || loadingMore) return;
@@ -250,12 +160,16 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
 
   const handleAction = async (reviewId, action, note = '') => {
     try {
-      await api.executeAction(reviewId, action, note, 'Staff Moderator');
+      await api.executeAction(reviewId, action, note, STAFF_CONFIG.moderatorName);
       showToast?.(`Review ${action}d successfully!`, 'success');
-      loadQueue();
-      onQueueUpdated?.();
+      handleRefresh();
     } catch (err) {
-      showToast?.(`Error updating review: ${err.message}`, 'error');
+      if (err.status === 401) {
+        showToast?.('Staff session expired. Please sign in again.', 'error');
+        logout();
+      } else {
+        showToast?.(`Error updating review: ${err.message}`, 'error');
+      }
     }
   };
 
@@ -264,10 +178,14 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
     try {
       await api.deleteReview(reviewId);
       showToast?.('Review permanently deleted', 'success');
-      loadQueue();
-      onQueueUpdated?.();
+      handleRefresh();
     } catch (err) {
-      showToast?.(`Error deleting review: ${err.message}`, 'error');
+      if (err.status === 401) {
+        showToast?.('Staff session expired. Please sign in again.', 'error');
+        logout();
+      } else {
+        showToast?.(`Error deleting review: ${err.message}`, 'error');
+      }
     }
   };
 
@@ -277,10 +195,14 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
       await api.executeBulkAction(selectedIds, action, '');
       showToast?.(`Applied ${action} to ${selectedIds.length} reviews`, 'success');
       setSelectedIds([]);
-      loadQueue();
-      onQueueUpdated?.();
+      handleRefresh();
     } catch (err) {
-      showToast?.(`Bulk operation failed: ${err.message}`, 'error');
+      if (err.status === 401) {
+        showToast?.('Staff session expired. Please sign in again.', 'error');
+        logout();
+      } else {
+        showToast?.(`Bulk operation failed: ${err.message}`, 'error');
+      }
     }
   };
 
@@ -291,10 +213,14 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
       await Promise.all(selectedIds.map(id => api.deleteReview(id)));
       showToast?.(`Permanently deleted ${selectedIds.length} reviews`, 'success');
       setSelectedIds([]);
-      loadQueue();
-      onQueueUpdated?.();
+      handleRefresh();
     } catch (err) {
-      showToast?.(`Bulk delete failed: ${err.message}`, 'error');
+      if (err.status === 401) {
+        showToast?.('Staff session expired. Please sign in again.', 'error');
+        logout();
+      } else {
+        showToast?.(`Bulk delete failed: ${err.message}`, 'error');
+      }
     }
   };
 
@@ -326,41 +252,26 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
         <div>
           <div className="flex items-center gap-2">
             <span className="text-[10px] font-bold uppercase tracking-wider text-purple-700 bg-purple-100/80 px-2.5 py-0.5 rounded-full border border-purple-200">
-              Moderation Pipeline
+              {UI_TEXT.queue.badge}
             </span>
-            <span className="text-[11px] text-purple-400">&bull; Verification Active</span>
+            <span className="text-[11px] text-purple-400">&bull; {UI_TEXT.queue.statusNote}</span>
           </div>
           <h1 className="font-headline text-lg sm:text-xl font-bold text-purple-950 tracking-tight mt-1">
-            Shoe Review Moderation Queue
+            {UI_TEXT.queue.title}
           </h1>
         </div>
 
-        {/* Compact SLA Counter Pills & Refresh */}
-        <div className="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
-          <div className="grid grid-cols-3 gap-1.5 sm:gap-2 flex-1 sm:flex-initial">
-            <div className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-purple-50/70 border border-purple-200 text-center sm:text-left">
-              <div className="text-[9px] font-semibold text-purple-500 uppercase">SLA</div>
-              <div className="text-xs font-bold text-purple-950">{metrics.median_sla_minutes !== undefined ? metrics.median_sla_minutes : 0}m</div>
-            </div>
-
-            <div className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-purple-50/70 border border-purple-200 text-center sm:text-left">
-              <div className="text-[9px] font-semibold text-purple-500 uppercase">Yield</div>
-              <div className="text-xs font-bold text-emerald-700">{metrics.auto_clear_rate !== undefined ? metrics.auto_clear_rate : 0}%</div>
-            </div>
-
-            <div className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-purple-100/80 border border-purple-300 text-center sm:text-left">
-              <div className="text-[9px] font-semibold text-purple-800 uppercase">Pending</div>
-              <div className="text-xs font-bold text-purple-900">{metrics.pending_count || 0}</div>
-            </div>
+        {/* Pending Counter Pill & Refresh */}
+        <div className="flex items-center justify-end gap-2 w-full sm:w-auto">
+          <div className="px-3 py-1.5 rounded-xl bg-purple-100/80 border border-purple-300 text-center sm:text-left">
+            <div className="text-[9px] font-semibold text-purple-800 uppercase">Pending</div>
+            <div className="text-xs font-bold text-purple-900">{metrics.pending_count || 0}</div>
           </div>
 
           {/* Refresh Button */}
           <button
             type="button"
-            onClick={() => {
-              loadQueue();
-              onQueueUpdated?.();
-            }}
+            onClick={handleRefresh}
             disabled={loading}
             title="Refresh moderation queue and metrics"
             className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-900 text-xs font-bold border border-purple-200 shadow-2xs transition-all cursor-pointer active:scale-95 disabled:opacity-50 shrink-0"
@@ -380,7 +291,7 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
           {/* Triage Tabs */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 md:pb-0 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden w-full md:w-auto">
             <button
-              onClick={() => setActiveTab('pending')}
+              onClick={() => handleSelectTab('pending')}
               className={`px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer ${
                 activeTab === 'pending'
                   ? 'bg-gradient-to-r from-purple-600 to-violet-600 text-white font-semibold shadow-xs'
@@ -396,7 +307,7 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
             </button>
 
             <button
-              onClick={() => setActiveTab('approved')}
+              onClick={() => handleSelectTab('approved')}
               className={`px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer ${
                 activeTab === 'approved'
                   ? 'bg-gradient-to-r from-purple-600 to-violet-600 text-white font-semibold shadow-xs'
@@ -412,7 +323,7 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
             </button>
 
             <button
-              onClick={() => setActiveTab('rejected')}
+              onClick={() => handleSelectTab('rejected')}
               className={`px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer ${
                 activeTab === 'rejected'
                   ? 'bg-gradient-to-r from-rose-600 to-red-600 text-white font-semibold shadow-xs'
@@ -467,43 +378,13 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
           </div>
         </div>
 
-        {/* Row 2: Product, Channel, Rating Dropdowns & Search */}
+        {/* Row 2: Rating Dropdown & Search */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2 flex-1">
-            {/* Shoe / Product Filter */}
-            <CustomDropdown
-              value={selectedSku}
-              onChange={setSelectedSku}
-              options={[
-                { value: '', label: 'All Shoes & Models' },
-                ...distinctProducts.map((p) => ({
-                  value: p.sku,
-                  label: formatProductLabel(p)
-                }))
-              ]}
-              icon="steps"
-              className="w-full sm:w-auto"
-            />
-
-            {/* Sales Channel Selector */}
-            <CustomDropdown
-              value={selectedChannel}
-              onChange={setSelectedChannel}
-              options={[
-                { value: '', label: 'All Channels' },
-                ...distinctChannels.map((ch) => ({
-                  value: ch,
-                  label: ch
-                }))
-              ]}
-              icon="storefront"
-              className="w-full sm:w-auto"
-            />
-
             {/* Star Rating Selector */}
             <CustomDropdown
               value={selectedRating !== null ? String(selectedRating) : ''}
-              onChange={(val) => setSelectedRating(val ? Number(val) : null)}
+              onChange={handleSelectRating}
               options={[
                 { value: '', label: 'All Star Ratings' },
                 { value: '5', label: '5 Stars ★★★★★' },
@@ -517,12 +398,11 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
             />
 
             {/* Reset Filters Pill */}
-            {(selectedSku || selectedChannel || selectedRating !== null || localSearch || searchQuery) && (
+            {(selectedRating !== null || localSearch || searchQuery) && (
               <button
                 type="button"
                 onClick={() => {
-                  setSelectedSku('');
-                  setSelectedChannel('');
+                  setLoading(true);
                   setSelectedRating(null);
                   handleClearSearch();
                 }}
@@ -544,7 +424,7 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
               placeholder="Search reviews..."
               className="w-full h-8.5 sm:h-9 pl-8 pr-8 rounded-xl bg-purple-50/70 border border-purple-200 text-xs text-slate-800 focus:outline-none focus:bg-white focus:border-[#5122fe] transition-all placeholder:text-purple-300 font-medium"
             />
-            <span className="material-symbols-outlined absolute left-2.5 top-2.5 text-purple-400 text-[15px] pointer-events-none select-none">
+            <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-purple-400 text-[15px] pointer-events-none select-none">
               search
             </span>
             {(localSearch || searchQuery) && (
@@ -560,7 +440,7 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
                   e.stopPropagation();
                   handleClearSearch();
                 }}
-                className="absolute right-1 top-1 w-7 h-7 flex items-center justify-center text-purple-400 hover:text-purple-700 cursor-pointer z-30 rounded-full hover:bg-purple-100 transition-colors"
+                className="absolute right-1 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center text-purple-400 hover:text-purple-700 cursor-pointer z-30 rounded-full hover:bg-purple-100 transition-colors"
                 title="Clear search"
               >
                 <span className="material-symbols-outlined text-[15px] pointer-events-none select-none">close</span>
@@ -588,8 +468,6 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
         ) : (
           reviews.map((r) => {
             const isSelected = selectedIds.includes(r.id);
-            const toxicityPct = Math.round(r.toxicity_score * 100);
-            const sentimentPct = Math.round(r.sentiment_score * 100);
             const formattedDate = new Date(r.created_at).toLocaleDateString('en-US', {
               month: 'short',
               day: 'numeric',
@@ -634,11 +512,6 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
                           {r.status}
                         </span>
                         <span className="font-bold text-purple-950">{r.customer_name}</span>
-                        <span className="text-purple-400">({r.customer_email})</span>
-                        <span className="text-purple-200">&bull;</span>
-                        <span className="font-mono text-[9px] bg-purple-50 text-purple-700 px-1.5 py-0.2 rounded border border-purple-200/60">{r.sku}</span>
-                        <span className="text-purple-200">&bull;</span>
-                        <span className="text-purple-700 font-medium">{r.channel}</span>
                         <span className="text-purple-200">&bull;</span>
                         <span className="text-purple-400">{formattedDate}</span>
                         <button
@@ -652,21 +525,16 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
                         </button>
                       </div>
 
-                      {/* Stars & Title */}
-                      <div>
-                        <div className="flex items-center gap-1 mb-0.5">
-                          <div className="flex items-center text-amber-400">
-                            {[1, 2, 3, 4, 5].map((star) => (
-                              <span key={star} className="material-symbols-outlined text-[14px] material-symbols-filled">
-                                {star <= r.rating ? 'star' : 'star_border'}
-                              </span>
-                            ))}
-                          </div>
-                          <span className="text-[11px] font-bold text-purple-950">{r.rating}/5</span>
+                      {/* Stars */}
+                      <div className="flex items-center gap-1 mb-0.5">
+                        <div className="flex items-center text-amber-400">
+                          {[1, 2, 3, 4, 5].map((star) => (
+                            <span key={star} className="material-symbols-outlined text-[14px] material-symbols-filled">
+                              {star <= r.rating ? 'star' : 'star_border'}
+                            </span>
+                          ))}
                         </div>
-                        <h3 className="font-headline font-bold text-sm sm:text-base text-purple-950">
-                          {r.title}
-                        </h3>
+                        <span className="text-[11px] font-bold text-purple-950">{r.rating}/5</span>
                       </div>
 
                       {/* Review Body */}
@@ -679,7 +547,7 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
                         <div className="pt-1">
                           <div className="flex items-center gap-1 text-[11px] font-semibold text-purple-900 mb-1.5">
                             <span className="material-symbols-outlined text-[14px] text-purple-600">photo_library</span>
-                            <span>Shoe Photos Uploaded ({photoList.length} of 6)</span>
+                            <span>Photos Uploaded ({photoList.length} of {REVIEW_LIMITS.maxPhotos})</span>
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
                             {photoList.map((imgUrl, i) => (
@@ -689,7 +557,7 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
                                 onClick={() => setInspectPhoto(imgUrl)}
                                 className="w-14 h-14 rounded-lg overflow-hidden border border-purple-200 hover:border-purple-600 transition-all cursor-pointer relative group"
                               >
-                                <img src={imgUrl} alt="Shoe" className="w-full h-full object-cover group-hover:scale-110 transition-transform" />
+                                <img src={imgUrl} alt="Review attachment" className="w-full h-full object-cover group-hover:scale-110 transition-transform" />
                                 <div className="absolute inset-0 bg-purple-900/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
                                   <span className="material-symbols-outlined text-[16px]">zoom_in</span>
                                 </div>
@@ -799,11 +667,11 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
           <div className="relative max-w-2xl w-full bg-slate-900 rounded-2xl overflow-hidden p-3 border border-white/10" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between pb-2 text-white">
               <span className="text-xs font-bold text-purple-300">Moderation Photo Audit</span>
-              <button onClick={() => setInspectPhoto(null)} className="text-slate-400 hover:text-white">
+              <button onClick={() => setInspectPhoto(null)} className="text-slate-400 hover:text-white cursor-pointer">
                 <span className="material-symbols-outlined">close</span>
               </button>
             </div>
-            <img src={inspectPhoto} alt="Shoe audit" className="max-h-[70vh] w-full object-contain rounded-xl" />
+            <img src={inspectPhoto} alt="Moderation photo audit" className="max-h-[70vh] w-full object-contain rounded-xl" />
           </div>
         </div>
       )}
@@ -817,10 +685,7 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
           setEditingReview(null);
         }}
         review={editingReview}
-        onReviewUpdated={() => {
-          loadQueue();
-          onQueueUpdated?.();
-        }}
+        onReviewUpdated={handleRefresh}
         showToast={showToast}
       />
 
@@ -831,7 +696,7 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
               Reject Review
             </h3>
             <p className="text-xs text-purple-900/60">
-              Provide an internal audit note explaining why this shoe review does not meet broadcast criteria.
+              Provide an internal audit note explaining why this review does not meet publication criteria.
             </p>
             <textarea
               rows={3}
@@ -847,7 +712,7 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
                   setTargetReviewId(null);
                   setRejectionReason('');
                 }}
-                className="px-3 py-1.5 rounded-xl text-xs font-semibold text-purple-700 hover:bg-purple-50"
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold text-purple-700 hover:bg-purple-50 cursor-pointer"
               >
                 Cancel
               </button>
@@ -858,7 +723,7 @@ export default function AdminModerationQueue({ showToast, onQueueUpdated, search
                   setTargetReviewId(null);
                   setRejectionReason('');
                 }}
-                className="px-4 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 shadow-xs"
+                className="px-4 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 shadow-xs cursor-pointer"
               >
                 Confirm Reject
               </button>

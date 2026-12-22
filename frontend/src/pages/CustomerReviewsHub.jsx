@@ -1,21 +1,13 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { api } from '../api/client';
 import SubmitReview from './SubmitReview';
 import CustomDropdown from '../components/CustomDropdown';
 import { useDebounce } from '../hooks/useDebounce';
-import { throttle } from '../utils/throttle';
+import { PAGINATION, REVIEW_LIMITS, SEARCH_CONFIG, UI_TEXT } from '../constants';
 
-const PAGE_SIZE = 6;
+const PAGE_SIZE = PAGINATION.feedPageSize;
 
-const DEFAULT_CHANNELS = [
-  'Direct Web',
-  'Nike SNKRS App',
-  'Shopify Store',
-  'Amazon Global',
-  'In-App iOS'
-];
-
-export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQuery = '', onSearch }) {
+export default function CustomerReviewsHub({ showToast, searchQuery = '', onSearch }) {
   const [reviews, setReviews] = useState([]);
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -23,119 +15,88 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
   const [hasMore, setHasMore] = useState(true);
   const sentinelRef = useRef(null);
   const [selectedRating, setSelectedRating] = useState(null);
-  const [channels, setChannels] = useState(DEFAULT_CHANNELS);
-  const [selectedChannel, setSelectedChannel] = useState('');
-  const [products, setProducts] = useState([]);
-  const [selectedSku, setSelectedSku] = useState('');
   const [sortBy, setSortBy] = useState('recent');
   const [photosOnly, setPhotosOnly] = useState(false);
   const [localSearch, setLocalSearch] = useState('');
   const [lightbox, setLightbox] = useState(null);
   const [writeModalOpen, setWriteModalOpen] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   const handleClearSearch = () => {
     setLocalSearch('');
     onSearch?.('');
   };
 
+  const handleSelectRating = (nextRating) => {
+    setLoading(true);
+    setSelectedRating(nextRating);
+  };
+
+  const handleSortChange = (nextSort) => {
+    setLoading(true);
+    setSortBy(nextSort);
+  };
+
+  const handleTogglePhotosOnly = (nextVal) => {
+    setLoading(true);
+    setPhotosOnly(nextVal);
+  };
+
+  const handleResetAllFilters = () => {
+    setLoading(true);
+    setSelectedRating(null);
+    setPhotosOnly(false);
+    handleClearSearch();
+  };
+
   const effectiveSearch = searchQuery || localSearch;
-  const debouncedSearch = useDebounce(effectiveSearch, 350);
+  const debouncedSearch = useDebounce(effectiveSearch, SEARCH_CONFIG.debounceMs);
 
-  // 1. Fetch static metadata (channels & products catalog) once on mount
+  // 1. Fetch aggregate review summary
   useEffect(() => {
-    let isMounted = true;
-    api.getMetadata()
-      .then((meta) => {
-        if (!isMounted) return;
-        if (meta?.channels && meta.channels.length > 0) {
-          setChannels(meta.channels);
-        }
-        if (meta?.products && meta.products.length > 0) {
-          setProducts(meta.products);
-        }
-      })
-      .catch((err) => console.error('Failed to load metadata:', err));
-    return () => { isMounted = false; };
-  }, []);
-
-  // Compute distinct channels from metadata + loaded reviews
-  const distinctChannels = useMemo(() => {
-    const set = new Set([...channels, ...DEFAULT_CHANNELS]);
-    reviews.forEach((r) => { if (r.channel) set.add(r.channel); });
-    return Array.from(set).filter(Boolean);
-  }, [channels, reviews]);
-
-  // Compute distinct shoes/products from catalog + loaded reviews
-  const distinctProducts = useMemo(() => {
-    const map = new Map();
-    products.forEach((p) => {
-      if (p.sku) map.set(p.sku, { sku: p.sku, name: p.name || p.sku });
-    });
-    reviews.forEach((r) => {
-      if (r.sku && !map.has(r.sku)) {
-        map.set(r.sku, { sku: r.sku, name: r.product_name || r.sku });
+    let cancelled = false;
+    (async () => {
+      try {
+        const sum = await api.getReviewsSummary();
+        if (!cancelled) setSummary(sum);
+      } catch (err) {
+        console.error('Failed to load review summary:', err);
       }
-    });
-    return Array.from(map.values());
-  }, [products, reviews]);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshTick]);
 
-  // Helper to format shoe/product labels nicely (e.g. "Nike • Snaker" instead of "snaker (nike)")
-  const formatProductLabel = (p) => {
-    if (!p) return '';
-    const cap = (s) => s ? s.split(/[\s_-]+/).map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ') : '';
-    const brand = cap(p.sku);
-    const model = cap(p.name);
-    if (brand && model && brand.toLowerCase() !== model.toLowerCase()) {
-      return `${brand} • ${model}`;
-    }
-    return model || brand || 'Unknown Shoe';
-  };
-
-  // 2. Fetch aggregate review summary (filters by channel and shoe/sku)
-  const loadSummary = async (ch = selectedChannel, sku = selectedSku) => {
-    try {
-      const sum = await api.getReviewsSummary({
-        channel: ch || undefined,
-        sku: sku || undefined
-      });
-      setSummary(sum);
-    } catch (err) {
-      console.error('Failed to load review summary:', err);
-    }
-  };
-
+  // 2. Fetch reviews list whenever rating, sort, photosOnly, or search changes (debounced)
   useEffect(() => {
-    loadSummary(selectedChannel, selectedSku);
-  }, [selectedChannel, selectedSku]);
-
-  // 3. Fetch reviews list whenever rating, channel, shoe/sku, sort, or search changes (debounced)
-  const loadReviews = async () => {
-    try {
-      setLoading(true);
-      const revs = await api.getReviews({
-        status: 'approved',
-        rating: selectedRating || undefined,
-        channel: selectedChannel || undefined,
-        sku: selectedSku || undefined,
-        sort: sortBy,
-        search: debouncedSearch || undefined,
-        limit: PAGE_SIZE,
-        offset: 0
-      });
-      const items = revs || [];
-      setReviews(items);
-      setHasMore(items.length >= PAGE_SIZE);
-    } catch (err) {
-      console.error(err);
-      showToast?.('Error loading customer reviews', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadReviews();
-  }, [selectedRating, selectedChannel, selectedSku, sortBy, debouncedSearch]);
+    let cancelled = false;
+    (async () => {
+      try {
+        const revs = await api.getReviews({
+          status: 'approved',
+          rating: selectedRating || undefined,
+          photosOnly: photosOnly || undefined,
+          sort: sortBy,
+          search: debouncedSearch || undefined,
+          limit: PAGE_SIZE,
+          offset: 0
+        });
+        if (cancelled) return;
+        const items = revs || [];
+        setReviews(items);
+        setHasMore(items.length >= PAGE_SIZE);
+      } catch (err) {
+        console.error(err);
+        if (!cancelled) showToast?.('Error loading customer feedback', 'error');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedRating, sortBy, photosOnly, debouncedSearch, refreshTick, showToast]);
 
   // Load next batch of reviews (Infinite Scroll)
   const loadMoreReviews = useCallback(async () => {
@@ -146,8 +107,7 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
       const nextBatch = await api.getReviews({
         status: 'approved',
         rating: selectedRating || undefined,
-        channel: selectedChannel || undefined,
-        sku: selectedSku || undefined,
+        photosOnly: photosOnly || undefined,
         sort: sortBy,
         search: debouncedSearch || undefined,
         limit: PAGE_SIZE,
@@ -171,29 +131,9 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
     } finally {
       setLoadingMore(false);
     }
-  }, [loading, loadingMore, hasMore, reviews.length, selectedRating, selectedChannel, selectedSku, sortBy, debouncedSearch]);
+  }, [loading, loadingMore, hasMore, reviews.length, selectedRating, photosOnly, sortBy, debouncedSearch]);
 
-  // Throttled window scroll listener for infinite scroll
-  useEffect(() => {
-    if (!hasMore || loading || loadingMore) return;
-
-    const handleScroll = throttle(() => {
-      const scrollPosition = window.innerHeight + window.scrollY;
-      const threshold = document.documentElement.scrollHeight - 350;
-
-      if (scrollPosition >= threshold) {
-        loadMoreReviews();
-      }
-    }, 250);
-
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => {
-      handleScroll.cancel();
-      window.removeEventListener('scroll', handleScroll);
-    };
-  }, [hasMore, loading, loadingMore, loadMoreReviews]);
-
-  // Throttled IntersectionObserver on sentinel
+  // IntersectionObserver on sentinel for infinite scroll
   useEffect(() => {
     const sentinel = sentinelRef.current;
     if (!sentinel || !hasMore || loading || loadingMore) return;
@@ -217,56 +157,32 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
     return () => observer.disconnect();
   }, [hasMore, loading, loadingMore, loadMoreReviews]);
 
-  // 4. Full refresh triggered by the manual Refresh button or review submission
-  const handleFullRefresh = async () => {
-    try {
-      setLoading(true);
-      const [revs, sum, meta] = await Promise.all([
-        api.getReviews({
-          status: 'approved',
-          rating: selectedRating || undefined,
-          channel: selectedChannel || undefined,
-          sku: selectedSku || undefined,
-          sort: sortBy,
-          search: debouncedSearch || undefined,
-          limit: PAGE_SIZE,
-          offset: 0
-        }),
-        api.getReviewsSummary({
-          channel: selectedChannel || undefined,
-          sku: selectedSku || undefined
-        }),
-        api.getMetadata()
-      ]);
-      const items = revs || [];
-      setReviews(items);
-      setHasMore(items.length >= PAGE_SIZE);
-      setSummary(sum);
-      if (meta?.channels && meta.channels.length > 0) setChannels(meta.channels);
-      if (meta?.products && meta.products.length > 0) setProducts(meta.products);
-      showToast?.('Reviews refreshed', 'success');
-    } catch (err) {
-      console.error(err);
-      showToast?.('Error refreshing reviews', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
+  // Keyboard support for photo lightbox
+  useEffect(() => {
+    if (!lightbox) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setLightbox(null);
+      } else if (e.key === 'ArrowLeft' && lightbox.images.length > 1) {
+        setLightbox((prev) =>
+          prev ? { ...prev, currentIndex: (prev.currentIndex - 1 + prev.images.length) % prev.images.length } : null
+        );
+      } else if (e.key === 'ArrowRight' && lightbox.images.length > 1) {
+        setLightbox((prev) =>
+          prev ? { ...prev, currentIndex: (prev.currentIndex + 1) % prev.images.length } : null
+        );
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [lightbox]);
 
-  const handleVote = async (id, voteType) => {
-    try {
-      const updated = await api.voteReview(id, voteType);
-      setReviews(prev => prev.map(r => r.id === id ? updated : r));
-      showToast?.(`Feedback recorded`, 'success');
-    } catch (err) {
-      showToast?.('Could not record vote', 'error');
-    }
+  // 3. Full refresh triggered by the manual Refresh button
+  const handleFullRefresh = () => {
+    setLoading(true);
+    setRefreshTick((t) => t + 1);
+    showToast?.('Reviews refreshed', 'success');
   };
-
-  // Filter for photos only
-  const displayedReviews = photosOnly
-    ? reviews.filter(r => (r.images && r.images.length > 0) || r.image_url)
-    : reviews;
 
   return (
     <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-4 space-y-4">
@@ -279,10 +195,10 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
           </div>
           <div>
             <h2 className="font-headline text-sm sm:text-base font-bold text-purple-950">
-              Tested footwear recently? Add your feedback
+              {UI_TEXT.feed.calloutTitle}
             </h2>
             <p className="text-xs text-purple-900/60 mt-0.5">
-              Share real-world cushioning, fit ratings, and up to 6 on-foot wear photos with fellow sneakerheads.
+              {UI_TEXT.feed.calloutSubtitle}
             </p>
           </div>
         </div>
@@ -292,7 +208,7 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
           className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#5122fe] to-[#7b4eff] hover:from-[#4316df] hover:to-[#6830ff] text-white text-xs sm:text-sm font-bold shadow-md shadow-[#5122fe]/25 hover:shadow-lg hover:shadow-[#5122fe]/40 hover:-translate-y-0.5 transition-all cursor-pointer whitespace-nowrap active:scale-98"
         >
           <span className="material-symbols-outlined text-[17px]">add_a_photo</span>
-          <span>Write a Review</span>
+          <span>{UI_TEXT.feed.writeCta}</span>
         </button>
       </div>
 
@@ -304,9 +220,9 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
           <div className="md:col-span-5 flex flex-col space-y-3">
             <div className="flex items-center gap-2">
               <span className="text-[10px] font-bold uppercase tracking-wider text-purple-700 bg-purple-100/80 px-2.5 py-0.5 rounded-full border border-purple-200">
-                Shoe Ratings & Feed
+                {UI_TEXT.feed.headerBadge}
               </span>
-              <span className="text-[11px] text-purple-400">&bull; Live Customer Aggregate</span>
+              <span className="text-[11px] text-purple-400">&bull; {UI_TEXT.feed.headerSubtitle}</span>
             </div>
 
             <div className="flex items-baseline gap-3">
@@ -326,16 +242,6 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
                 </span>
               </div>
             </div>
-
-            <div className="flex items-center gap-2 pt-1">
-              <button
-                onClick={() => setWriteModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-violet-600 hover:from-purple-700 hover:to-violet-700 text-white text-xs font-semibold shadow-sm shadow-purple-300 transition-all active:scale-98 cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-[16px]">rate_review</span>
-                Write Review with Photos
-              </button>
-            </div>
           </div>
 
           {/* Center Rating Distribution (Col 5-8) */}
@@ -354,7 +260,7 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
               return (
                 <button
                   key={star}
-                  onClick={() => setSelectedRating(selectedRating === star ? null : star)}
+                  onClick={() => handleSelectRating(selectedRating === star ? null : star)}
                   className={`w-full flex items-center gap-2 text-xs transition-colors p-1 rounded-lg hover:bg-purple-50/70 ${selectedRating === star ? 'font-semibold text-purple-900 bg-purple-100/60' : 'text-slate-600'
                     }`}
                 >
@@ -377,93 +283,50 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
           {/* Right Highlights & Category Telemetry (Col 9-12) */}
           <div className="md:col-span-3 space-y-2.5 md:border-l border-purple-100 md:pl-6 text-xs">
             <div className="text-[11px] font-semibold text-purple-900 mb-1">
-              Shoe Quality Indicators
+              {UI_TEXT.feed.indicatorsTitle}
             </div>
             <div className="p-2.5 rounded-xl bg-purple-50/60 border border-purple-100 space-y-1.5">
               <div className="flex items-center justify-between text-[11px]">
                 <span className="text-purple-700/80 flex items-center gap-1">
-                  <span className="material-symbols-outlined text-[14px] text-emerald-600 material-symbols-filled">verified</span>
-                  Verified Orders
-                </span>
-                <span className="font-bold text-purple-950">{summary ? summary.verified_percentage : 0}%</span>
-              </div>
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-purple-700/80 flex items-center gap-1">
                   <span className="material-symbols-outlined text-[14px] text-purple-600">photo_camera</span>
-                  With Photo Proof
+                  With Photos
                 </span>
                 <span className="font-bold text-purple-950">{summary ? summary.photo_percentage : 0}%</span>
               </div>
               <div className="flex items-center justify-between text-[11px]">
                 <span className="text-purple-700/80 flex items-center gap-1">
-                  <span className="material-symbols-outlined text-[14px] text-emerald-600 material-symbols-filled">thumb_up</span>
-                  Recommend Rate
+                  <span className="material-symbols-outlined text-[14px] text-purple-600">photo_library</span>
+                  Photo Reviews
                 </span>
-                <span className="font-bold text-emerald-700">{summary ? (summary.recommend_percentage ?? 0) : 0}%</span>
+                <span className="font-bold text-purple-950">{summary?.photo_count ?? 0}</span>
+              </div>
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-purple-700/80 flex items-center gap-1">
+                  <span className="material-symbols-outlined text-[14px] text-[#5122fe]">reviews</span>
+                  Total Reviews
+                </span>
+                <span className="font-bold text-purple-950">{summary?.total_reviews ?? 0}</span>
               </div>
             </div>
-          </div>
-        </div>
-
-        {/* Micro Signals Strip */}
-        <div className="mt-4 pt-3.5 border-t border-purple-100 flex flex-wrap items-center justify-between gap-3 text-[11px] text-purple-900/70">
-          <div className="flex items-center gap-1.5">
-            <span className="material-symbols-outlined text-[14px] text-emerald-600 material-symbols-filled">verified</span>
-            <span>{summary ? summary.verified_percentage : 0}% Verified Buyer Reviews</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="material-symbols-outlined text-[14px] text-purple-600">thumb_up</span>
-            <span>{summary ? (summary.recommend_percentage ?? 0) : 0}% Recommendation Rate</span>
           </div>
         </div>
       </div>
 
       {/* Filter & Control Toolbar */}
       <div className="bg-white p-3 sm:p-4 rounded-2xl border border-purple-200/80 shadow-2xs space-y-2.5 sm:space-y-3">
-        {/* Row 1: Dropdown Selectors & Actions (2x2 grid on mobile, inline flex on desktop) */}
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center sm:justify-between gap-2">
-          {/* Shoe / Product Filter */}
-          <CustomDropdown
-            value={selectedSku}
-            onChange={setSelectedSku}
-            options={[
-              { value: '', label: 'All Shoes & Models' },
-              ...distinctProducts.map((p) => ({
-                value: p.sku,
-                label: formatProductLabel(p)
-              }))
-            ]}
-            icon="steps"
-            className="w-full sm:w-auto"
-          />
-
-          {/* Channel Selector */}
-          <CustomDropdown
-            value={selectedChannel}
-            onChange={setSelectedChannel}
-            options={[
-              { value: '', label: 'All Channels' },
-              ...distinctChannels.map((ch) => ({
-                value: ch,
-                label: ch
-              }))
-            ]}
-            icon="storefront"
-            className="w-full sm:w-auto"
-          />
-
+        {/* Row 1: Sort Selector & Refresh */}
+        <div className="flex flex-wrap items-center justify-end gap-2">
           {/* Sort Selector */}
           <CustomDropdown
             value={sortBy}
-            onChange={setSortBy}
+            onChange={handleSortChange}
             options={[
               { value: 'recent', label: 'Most Recent' },
               { value: 'highest_rating', label: 'Highest Rating' },
-              { value: 'lowest_rating', label: 'Lowest Rating' },
-              { value: 'most_helpful', label: 'Most Helpful' }
+              { value: 'lowest_rating', label: 'Lowest Rating' }
             ]}
             icon="sort"
-            className="w-full sm:w-auto sm:ml-auto"
+            className="flex-1 sm:flex-initial sm:w-auto"
           />
 
           {/* Refresh Button */}
@@ -472,7 +335,7 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
             onClick={handleFullRefresh}
             disabled={loading}
             title="Refresh latest reviews"
-            className="h-8.5 sm:h-9 px-3 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-900 text-[11px] sm:text-xs font-semibold border border-purple-200 flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-95 disabled:opacity-50 w-full sm:w-auto shrink-0"
+            className="h-8.5 sm:h-9 px-3 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-900 text-[11px] sm:text-xs font-semibold border border-purple-200 flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-95 disabled:opacity-50 shrink-0"
           >
             <span className={`material-symbols-outlined text-[15px] text-[#5122fe] ${loading ? 'animate-spin' : ''}`}>
               refresh
@@ -490,69 +353,59 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
             Rating:
           </span>
           <button
-            onClick={() => setSelectedRating(null)}
-            className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer ${selectedRating === null
-              ? 'bg-gradient-to-r from-purple-600 to-violet-600 text-white shadow-xs'
-              : 'text-purple-900/70 hover:bg-purple-50 bg-purple-50/40 border border-purple-200/50'
-            }`}
+            onClick={() => handleSelectRating(null)}
+            className={[
+              'h-8 sm:h-8.5 px-3 rounded-xl border text-[11px] sm:text-xs font-semibold leading-none whitespace-nowrap shrink-0 inline-flex items-center justify-center transition-all cursor-pointer',
+              selectedRating === null
+                ? 'bg-gradient-to-r from-purple-600 to-violet-600 text-white border-transparent shadow-xs'
+                : 'text-purple-900/70 hover:bg-purple-50 bg-purple-50/40 border-purple-200/70'
+            ].join(' ')}
           >
             All
           </button>
           {[5, 4, 3, 2, 1].map((s) => (
             <button
               key={s}
-              onClick={() => setSelectedRating(selectedRating === s ? null : s)}
-              className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-0.5 sm:gap-1 cursor-pointer ${selectedRating === s
-                ? 'bg-gradient-to-r from-purple-600 to-violet-600 text-white shadow-xs'
-                : 'text-purple-900/70 hover:bg-purple-50 bg-purple-50/40 border border-purple-200/50'
+              onClick={() => handleSelectRating(selectedRating === s ? null : s)}
+              className={`h-8 sm:h-8.5 px-3 rounded-xl border text-[11px] sm:text-xs font-semibold leading-none whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 transition-all cursor-pointer ${selectedRating === s
+                ? 'bg-gradient-to-r from-purple-600 to-violet-600 text-white border-transparent shadow-xs'
+                : 'text-purple-900/70 hover:bg-purple-50 bg-purple-50/40 border-purple-200/70'
               }`}
             >
               <span>{s}</span>
-              <span className="material-symbols-outlined text-[12px] sm:text-[13px] material-symbols-filled text-amber-400">star</span>
+              <span className="material-symbols-outlined text-[14px] leading-none material-symbols-filled text-amber-400">star</span>
             </button>
           ))}
 
-          <div className="h-4 w-px bg-purple-200/80 shrink-0 mx-1" />
+          <div className="h-5 w-px bg-purple-200/80 shrink-0 mx-1" />
 
           {/* Toggle Photos Only Button */}
           <button
-            onClick={() => setPhotosOnly(!photosOnly)}
-            className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 border cursor-pointer ${photosOnly
-              ? 'bg-purple-700 text-white border-purple-700 shadow-xs'
-              : 'bg-purple-50/80 text-purple-800 border-purple-200 hover:bg-purple-100'
+            onClick={() => handleTogglePhotosOnly(!photosOnly)}
+            className={`h-8 sm:h-8.5 px-3 rounded-xl border text-[11px] sm:text-xs font-semibold leading-none whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${photosOnly
+              ? 'bg-gradient-to-r from-purple-600 to-violet-600 text-white border-transparent shadow-sm'
+              : 'bg-purple-50/80 text-purple-800 border-purple-200/80 hover:bg-purple-100'
             }`}
           >
-            <span className="material-symbols-outlined text-[14px]">photo_camera</span>
-            <span>With Photos ({reviews.filter(r => (r.images && r.images.length > 0) || r.image_url).length})</span>
+            <span className="material-symbols-outlined text-[15px] leading-none">photo_camera</span>
+            <span>With Photos ({summary?.photo_count ?? 0})</span>
           </button>
         </div>
 
         {/* Active Filters Bar */}
-        {(selectedSku || selectedChannel || selectedRating !== null || photosOnly || effectiveSearch) && (
+        {(selectedRating !== null || photosOnly || effectiveSearch) && (
           <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-purple-100 text-xs w-full">
             <span className="text-purple-900/60 text-[11px] font-medium mr-1">Active filters:</span>
-            {selectedSku && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-purple-100 text-purple-900 font-medium text-[11px]">
-                <span>Shoe: {distinctProducts.find(p => p.sku === selectedSku)?.name || selectedSku}</span>
-                <button onClick={() => setSelectedSku('')} className="hover:text-purple-600 font-bold cursor-pointer">×</button>
-              </span>
-            )}
-            {selectedChannel && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-purple-100 text-purple-900 font-medium text-[11px]">
-                <span>Channel: {selectedChannel}</span>
-                <button onClick={() => setSelectedChannel('')} className="hover:text-purple-600 font-bold cursor-pointer">×</button>
-              </span>
-            )}
             {selectedRating !== null && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-purple-100 text-purple-900 font-medium text-[11px]">
                 <span>Rating: {selectedRating}★</span>
-                <button onClick={() => setSelectedRating(null)} className="hover:text-purple-600 font-bold cursor-pointer">×</button>
+                <button onClick={() => handleSelectRating(null)} className="hover:text-purple-600 font-bold cursor-pointer">×</button>
               </span>
             )}
             {photosOnly && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-purple-100 text-purple-900 font-medium text-[11px]">
                 <span>With Photos</span>
-                <button onClick={() => setPhotosOnly(false)} className="hover:text-purple-600 font-bold cursor-pointer">×</button>
+                <button onClick={() => handleTogglePhotosOnly(false)} className="hover:text-purple-600 font-bold cursor-pointer">×</button>
               </span>
             )}
             {effectiveSearch && (
@@ -562,7 +415,7 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
               </span>
             )}
             <button
-              onClick={() => { setSelectedRating(null); setSelectedChannel(''); setSelectedSku(''); setPhotosOnly(false); handleClearSearch(); }}
+              onClick={handleResetAllFilters}
               className="text-[11px] text-purple-700 hover:text-purple-950 underline ml-1 cursor-pointer font-medium"
             >
               Clear all
@@ -576,24 +429,24 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
         {loading ? (
           <div className="text-center py-16 bg-white rounded-2xl border border-purple-100">
             <span className="material-symbols-outlined text-purple-600 text-3xl animate-spin">refresh</span>
-            <p className="text-xs text-purple-900/60 mt-2 font-medium">Loading shoe evaluations and photo galleries...</p>
+            <p className="text-xs text-purple-900/60 mt-2 font-medium">Loading customer feedback and photos...</p>
           </div>
-        ) : displayedReviews.length === 0 ? (
+        ) : reviews.length === 0 ? (
           <div className="text-center py-16 bg-white rounded-2xl border border-purple-100 p-6">
             <span className="material-symbols-outlined text-purple-300 text-4xl">inventory_2</span>
-            <h3 className="text-sm font-semibold text-purple-950 mt-2">No shoe reviews match current filters</h3>
+            <h3 className="text-sm font-semibold text-purple-950 mt-2">No feedback matches current filters</h3>
             <p className="text-xs text-purple-900/60 mt-1">
               Try resetting your filters or search terms.
             </p>
             <button
-              onClick={() => { setSelectedRating(null); setSelectedChannel(''); setSelectedSku(''); setPhotosOnly(false); setLocalSearch(''); }}
+              onClick={handleResetAllFilters}
               className="mt-3 px-4 py-1.5 rounded-xl bg-purple-700 text-white text-xs font-semibold hover:bg-purple-800 cursor-pointer"
             >
               Reset Filters
             </button>
           </div>
         ) : (
-          displayedReviews.map((r) => {
+          reviews.map((r) => {
             const initials = r.customer_name ? r.customer_name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase() : 'CU';
             const formattedDate = new Date(r.created_at).toLocaleDateString('en-US', {
               month: 'short',
@@ -611,28 +464,15 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
                 key={r.id}
                 className="bg-white rounded-2xl p-5 sm:p-6 border border-purple-100 hover:border-purple-300 shadow-[0_1px_3px_rgba(81,34,254,0.03)] hover:shadow-[0_4px_20px_rgba(81,34,254,0.08)] transition-all flex flex-col space-y-3"
               >
-                {/* Header row: User, Product, Rating, Channel */}
+                {/* Header row: Name, Date, Rating */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                   <div className="flex items-center gap-3">
                     <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-purple-700 to-violet-600 text-white font-bold flex items-center justify-center text-xs shadow-xs">
                       {initials}
                     </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs sm:text-sm font-bold text-purple-950">{r.customer_name}</span>
-                        {r.verified_purchase && (
-                          <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                            <span className="material-symbols-outlined text-[11px] material-symbols-filled">verified</span>
-                            Verified Purchase
-                          </span>
-                        )}
-                        <span className="text-[11px] text-purple-900/40">&bull; {formattedDate}</span>
-                      </div>
-                      <div className="flex items-center gap-1.5 text-xs text-purple-900/70 mt-0.5">
-                        <span className="font-semibold text-purple-900">{r.product_name}</span>
-                        <span className="text-purple-300">&bull;</span>
-                        <span className="font-mono text-[10px] bg-purple-50 text-purple-700 px-1.5 py-0.2 rounded border border-purple-200/60">{r.sku}</span>
-                      </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs sm:text-sm font-bold text-purple-950">{r.customer_name}</span>
+                      <span className="text-[11px] text-purple-900/40">&bull; {formattedDate}</span>
                     </div>
                   </div>
 
@@ -644,17 +484,11 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
                         </span>
                       ))}
                     </div>
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 font-semibold border border-purple-200/60">
-                      {r.channel}
-                    </span>
                   </div>
                 </div>
 
-                {/* Review Title & Body */}
+                {/* Review Feedback */}
                 <div className="space-y-1.5">
-                  <h3 className="font-headline font-bold text-sm sm:text-base text-purple-950">
-                    {r.title}
-                  </h3>
                   <p className="text-xs sm:text-sm text-slate-700 leading-relaxed whitespace-pre-line">
                     {r.body}
                   </p>
@@ -666,7 +500,7 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
                     <div className="flex items-center justify-between text-[11px] font-semibold text-purple-950 mb-2">
                       <div className="flex items-center gap-1.5">
                         <span className="material-symbols-outlined text-[15px] text-purple-600">photo_library</span>
-                        <span>Customer Photos ({photoList.length} of 6)</span>
+                        <span>Customer Photos ({photoList.length} of {REVIEW_LIMITS.maxPhotos})</span>
                       </div>
                       <span className="text-[10px] text-purple-500 font-medium hidden sm:inline-block">Click photo to zoom</span>
                     </div>
@@ -679,15 +513,13 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
                           onClick={() => setLightbox({
                             images: photoList,
                             currentIndex: idx,
-                            title: r.title,
-                            customer: r.customer_name,
-                            product: r.product_name
+                            customer: r.customer_name
                           })}
                           className="relative group aspect-square rounded-xl overflow-hidden border border-purple-200/80 bg-purple-50/50 shadow-2xs hover:shadow-md hover:border-purple-600 transition-all cursor-pointer focus:outline-none"
                         >
                           <img
                             src={imgUrl}
-                            alt={`Shoe view ${idx + 1}`}
+                            alt={`Feedback photo ${idx + 1}`}
                             className="w-full h-full object-cover group-hover:scale-108 transition-transform duration-300"
                             loading="lazy"
                           />
@@ -702,46 +534,6 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
                     </div>
                   </div>
                 )}
-
-                {/* Feature Tags & Recommendation */}
-                {r.tags && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    {r.tags.split(',').map((tag, i) => (
-                      <span
-                        key={i}
-                        className="text-[10px] font-medium px-2.5 py-0.5 rounded-full bg-purple-50 text-purple-800 border border-purple-200/60"
-                      >
-                        {tag.trim()}
-                      </span>
-                    ))}
-                    {r.recommend && (
-                      <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 flex items-center gap-1">
-                        <span className="material-symbols-outlined text-[11px] material-symbols-filled">thumb_up</span>
-                        Recommends Shoe
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                {/* Footer with Helpful voting */}
-                <div className="flex items-center justify-between pt-3 border-t border-purple-100 text-xs text-purple-900/70">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-purple-900/60 font-medium">Helpful wear review?</span>
-                    <button
-                      onClick={() => handleVote(r.id, 'helpful')}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-800 text-[11px] font-medium border border-purple-200 transition-colors cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined text-[13px]">thumb_up</span>
-                      <span>Yes ({r.helpful_count})</span>
-                    </button>
-                    <button
-                      onClick={() => handleVote(r.id, 'unhelpful')}
-                      className="inline-flex items-center px-2 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-600 text-[11px] border border-purple-200 transition-colors cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined text-[13px]">thumb_down</span>
-                    </button>
-                  </div>
-                </div>
               </div>
             );
           })
@@ -751,7 +543,7 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
         {loadingMore && (
           <div className="flex items-center justify-center py-6 gap-2 text-xs text-purple-700 font-semibold bg-white/70 rounded-2xl border border-purple-100 shadow-2xs animate-pulse">
             <span className="material-symbols-outlined text-base animate-spin text-[#5122fe]">progress_activity</span>
-            <span>Loading more shoe reviews...</span>
+            <span>Loading more feedback...</span>
           </div>
         )}
 
@@ -759,12 +551,12 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
         <div ref={sentinelRef} className="h-4 w-full pointer-events-none opacity-0" />
 
         {/* End of list confirmation */}
-        {!hasMore && !loading && displayedReviews.length > 0 && (
+        {!hasMore && !loading && reviews.length > 0 && (
           <div className="flex items-center justify-center py-6 text-xs text-purple-900/40 gap-2">
             <span className="w-12 h-px bg-purple-200"></span>
             <span className="flex items-center gap-1 font-medium">
               <span className="material-symbols-outlined text-[15px] text-purple-400">check_circle</span>
-              All {displayedReviews.length} reviews loaded
+              All {reviews.length} reviews loaded
             </span>
             <span className="w-12 h-px bg-purple-200"></span>
           </div>
@@ -785,16 +577,17 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
             <div className="p-4 bg-slate-900/90 border-b border-white/10 flex items-center justify-between gap-3 text-white">
               <div>
                 <h4 className="font-headline font-bold text-sm text-purple-300">
-                  {lightbox.product}
+                  Customer Photos
                 </h4>
                 <p className="text-xs text-slate-400">
-                  Review by <strong>{lightbox.customer}</strong> &bull; Photo {lightbox.currentIndex + 1} of {lightbox.images.length}
+                  Feedback by <strong>{lightbox.customer}</strong> &bull; Photo {lightbox.currentIndex + 1} of {lightbox.images.length}
                 </p>
               </div>
 
               <button
                 onClick={() => setLightbox(null)}
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+                title="Close (Esc)"
               >
                 <span className="material-symbols-outlined text-[18px]">close</span>
               </button>
@@ -804,7 +597,7 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
             <div className="relative flex-1 bg-black flex items-center justify-center min-h-[300px] sm:min-h-[480px] p-4">
               <img
                 src={lightbox.images[lightbox.currentIndex]}
-                alt="Shoe full size"
+                alt="Feedback photo full size"
                 className="max-h-[65vh] max-w-full object-contain rounded-lg"
               />
 
@@ -815,7 +608,8 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
                       ...lightbox,
                       currentIndex: (lightbox.currentIndex - 1 + lightbox.images.length) % lightbox.images.length
                     })}
-                    className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/60 hover:bg-black/90 text-white flex items-center justify-center border border-white/20 transition-colors"
+                    className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/60 hover:bg-black/90 text-white flex items-center justify-center border border-white/20 transition-colors cursor-pointer"
+                    title="Previous photo"
                   >
                     <span className="material-symbols-outlined text-[20px]">chevron_left</span>
                   </button>
@@ -824,7 +618,8 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
                       ...lightbox,
                       currentIndex: (lightbox.currentIndex + 1) % lightbox.images.length
                     })}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/60 hover:bg-black/90 text-white flex items-center justify-center border border-white/20 transition-colors"
+                    className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/60 hover:bg-black/90 text-white flex items-center justify-center border border-white/20 transition-colors cursor-pointer"
+                    title="Next photo"
                   >
                     <span className="material-symbols-outlined text-[20px]">chevron_right</span>
                   </button>
@@ -838,7 +633,7 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
                 <button
                   key={i}
                   onClick={() => setLightbox({ ...lightbox, currentIndex: i })}
-                  className={`w-12 h-12 rounded-lg overflow-hidden border-2 transition-all ${lightbox.currentIndex === i ? 'border-purple-500 scale-105' : 'border-transparent opacity-60 hover:opacity-100'
+                  className={`w-12 h-12 rounded-lg overflow-hidden border-2 transition-all cursor-pointer ${lightbox.currentIndex === i ? 'border-purple-500 scale-105' : 'border-transparent opacity-60 hover:opacity-100'
                     }`}
                 >
                   <img src={img} alt="Thumb" className="w-full h-full object-cover" />
@@ -854,8 +649,7 @@ export default function CustomerReviewsHub({ onNavigateWrite, showToast, searchQ
         isOpen={writeModalOpen}
         onClose={() => setWriteModalOpen(false)}
         onReviewSubmitted={() => {
-          handleFullRefresh();
-          showToast?.('Shoe wear-test review published live!', 'success');
+          setRefreshTick((t) => t + 1);
         }}
         showToast={showToast}
       />

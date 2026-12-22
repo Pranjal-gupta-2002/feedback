@@ -4,7 +4,6 @@ from .review import (
     ReviewResponse,
     ModerationAction,
     BulkModerationAction,
-    VoteAction,
     ModerationRuleSchema,
     ModerationRuleUpdate,
     AnalyticsOverview
@@ -16,7 +15,6 @@ __all__ = [
     "ReviewResponse",
     "ModerationAction",
     "BulkModerationAction",
-    "VoteAction",
     "ModerationRuleSchema",
     "ModerationRuleUpdate",
     "AnalyticsOverview"

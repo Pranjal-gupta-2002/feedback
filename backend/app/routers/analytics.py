@@ -1,19 +1,17 @@
 import datetime
 from typing import Dict, Any, List
-from fastapi import APIRouter
-from ..database import reviews_col, products_col
+from fastapi import APIRouter, Depends
+from ..database import reviews_col
 from ..schemas.review import AnalyticsOverview
+from ..security import require_staff_auth
 
 router = APIRouter(prefix="/analytics", tags=["Analytics"])
 
-@router.get("/overview", response_model=AnalyticsOverview)
+@router.get("/overview", response_model=AnalyticsOverview, dependencies=[Depends(require_staff_auth)])
 def get_analytics_overview():
     # Exclude heavy image data to keep analytics queries ultra-light and instantaneous
     all_reviews = list(reviews_col.find({}, {"images": 0, "image_url": 0}))
     total = len(all_reviews)
-
-    # Fetch products catalog
-    products_catalog = list(products_col.find({}, {"_id": 0}))
 
     # Helper for days of week
     now = datetime.datetime.utcnow()
@@ -74,93 +72,11 @@ def get_analytics_overview():
             "peak": count == max_hourly and total > 0
         })
 
-    # Real SLA Turnaround calculation
-    sla_buckets = {"<2m": 0, "2-5m": 0, "5-10m": 0, ">10m": 0}
-    moderated_count = 0
-    sla_times = []
-
-    for r in all_reviews:
-        mod_at = r.get("moderated_at")
-        cre_at = r.get("created_at")
-        if isinstance(mod_at, datetime.datetime) and isinstance(cre_at, datetime.datetime):
-            diff_min = max(0.1, (mod_at - cre_at).total_seconds() / 60.0)
-            sla_times.append(diff_min)
-            moderated_count += 1
-            if diff_min < 2.0:
-                sla_buckets["<2m"] += 1
-            elif diff_min <= 5.0:
-                sla_buckets["2-5m"] += 1
-            elif diff_min <= 10.0:
-                sla_buckets["5-10m"] += 1
-            else:
-                sla_buckets[">10m"] += 1
-
-    median_sla = 0.0
-    if sla_times:
-        sla_times.sort()
-        median_sla = round(sla_times[len(sla_times) // 2], 1)
-
-    denom_sla = max(1, moderated_count)
-    sla_breakdown = [
-        {"tier": "< 2m (Instant AI)", "label": "Zero-Touch Pass", "count": sla_buckets["<2m"], "pct": round((sla_buckets["<2m"] / denom_sla) * 100, 1) if moderated_count > 0 else 0.0, "color": "from-[#5122fe] to-[#7b4eff]", "badge": "Ultra-Fast"},
-        {"tier": "2 - 5m", "label": "Fast Moderator Pass", "count": sla_buckets["2-5m"], "pct": round((sla_buckets["2-5m"] / denom_sla) * 100, 1) if moderated_count > 0 else 0.0, "color": "from-emerald-500 to-teal-500", "badge": "On-Track"},
-        {"tier": "5 - 10m", "label": "In-Depth Triage", "count": sla_buckets["5-10m"], "pct": round((sla_buckets["5-10m"] / denom_sla) * 100, 1) if moderated_count > 0 else 0.0, "color": "from-amber-400 to-amber-500", "badge": "Within SLA"},
-        {"tier": "> 10m", "label": "SLA Breach Target", "count": sla_buckets[">10m"], "pct": round((sla_buckets[">10m"] / denom_sla) * 100, 1) if moderated_count > 0 else 0.0, "color": "from-rose-500 to-red-600", "badge": "Zero Breaches"}
-    ]
-
-    # Dynamic Product Models Telemetry aggregated from real MongoDB reviews
-    product_map = {p["sku"]: p for p in products_catalog}
-    # Add any other SKUs found in reviews
-    for r in all_reviews:
-        sku = r.get("sku")
-        if sku and sku not in product_map:
-            product_map[sku] = {
-                "sku": sku,
-                "name": r.get("product_name", sku),
-                "brand": r.get("brand", ""),
-                "category": "Footwear",
-                "attribute": "Custom Gear",
-                "icon": "steps"
-            }
-
-    product_telemetry = []
-    for sku, p_info in product_map.items():
-        prod_reviews = [r for r in all_reviews if r.get("sku") == sku]
-        p_vol = len(prod_reviews)
-        if p_vol > 0:
-            p_avg = round(sum(r.get("rating", 5) for r in prod_reviews) / p_vol, 1)
-            p_ver = round((sum(1 for r in prod_reviews if r.get("verified_purchase")) / p_vol) * 100)
-        else:
-            p_avg = 0.0
-            p_ver = 0
-            
-        b_name = p_info.get("brand") or (prod_reviews[0].get("brand", "") if prod_reviews else "")
-        if not b_name and sku:
-            b_name = sku
-
-        product_telemetry.append({
-            "sku": sku,
-            "name": p_info.get("name", sku),
-            "brand": b_name,
-            "category": p_info.get("category", "Footwear"),
-            "baseRating": p_avg,
-            "baseVolume": p_vol,
-            "verifiedPct": p_ver,
-            "attribute": p_info.get("attribute", "Cushioning"),
-            "icon": p_info.get("icon", "steps")
-        })
-
-    # Sort product telemetry by volume descending
-    product_telemetry.sort(key=lambda x: (x["baseVolume"], x["baseRating"]), reverse=True)
-
     if total == 0:
         return {
             "total_reviews": 0,
             "average_rating": 0.0,
-            "verified_percentage": 0.0,
             "photo_percentage": 0.0,
-            "auto_clear_rate": 0.0,
-            "median_sla_minutes": 0.0,
             "pending_count": 0,
             "approved_count": 0,
             "flagged_count": 0,
@@ -168,23 +84,18 @@ def get_analytics_overview():
             "rejected_count": 0,
             "rating_distribution": {f"{i}_star": {"count": 0, "percentage": 0.0} for i in range(1, 6)},
             "sentiment_breakdown": {"Positive": 0, "Neutral": 0, "Negative": 0},
-            "channel_breakdown": {},
             "daily_volume": daily_volume,
-            "sla_breakdown": sla_breakdown,
-            "hourly_intervals": hourly_intervals,
-            "product_telemetry": product_telemetry
+            "hourly_intervals": hourly_intervals
         }
 
     # Aggregate metrics
     ratings = [r.get("rating", 5) for r in all_reviews]
     avg_rating = round(sum(ratings) / total, 2)
-    verified_count = sum(1 for r in all_reviews if r.get("verified_purchase"))
-    verified_pct = round((verified_count / total) * 100, 1)
 
     photo_count = reviews_col.count_documents({
         "$or": [
-            {"images.0": {"$exists": True, "$ne": None, "$ne": ""}},
-            {"image_url": {"$exists": True, "$ne": None, "$ne": ""}}
+            {"images.0": {"$exists": True, "$nin": [None, ""]}},
+            {"image_url": {"$exists": True, "$nin": [None, ""]}}
         ]
     })
     photo_pct = round((photo_count / total) * 100, 1) if total > 0 else 0.0
@@ -194,8 +105,6 @@ def get_analytics_overview():
     flagged_count = sum(1 for r in all_reviews if r.get("status") == "flagged")
     escalated_count = sum(1 for r in all_reviews if r.get("status") == "escalated")
     rejected_count = sum(1 for r in all_reviews if r.get("status") == "rejected")
-
-    auto_clear_rate = round((approved_count / max(1, total)) * 100, 1)
 
     rating_distribution = {}
     for star in range(5, 0, -1):
@@ -209,19 +118,10 @@ def get_analytics_overview():
         "Negative": sum(1 for r in all_reviews if r.get("sentiment_label") == "Negative"),
     }
 
-    DEFAULT_MONITORED_CHANNELS = ["Direct Web", "Shopify Store", "Amazon Marketplace", "Mobile App"]
-    channel_breakdown = {ch: 0 for ch in DEFAULT_MONITORED_CHANNELS}
-    for r in all_reviews:
-        ch = r.get("channel") or "Direct Web"
-        channel_breakdown[ch] = channel_breakdown.get(ch, 0) + 1
-
     return {
         "total_reviews": total,
         "average_rating": avg_rating,
-        "verified_percentage": verified_pct,
         "photo_percentage": photo_pct,
-        "auto_clear_rate": auto_clear_rate,
-        "median_sla_minutes": median_sla,
         "pending_count": pending_count,
         "approved_count": approved_count,
         "flagged_count": flagged_count,
@@ -229,9 +129,6 @@ def get_analytics_overview():
         "rejected_count": rejected_count,
         "rating_distribution": rating_distribution,
         "sentiment_breakdown": sentiment_breakdown,
-        "channel_breakdown": channel_breakdown,
         "daily_volume": daily_volume,
-        "sla_breakdown": sla_breakdown,
-        "hourly_intervals": hourly_intervals,
-        "product_telemetry": product_telemetry
+        "hourly_intervals": hourly_intervals
     }

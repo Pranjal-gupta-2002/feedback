@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Navbar from './components/Navbar';
 import CustomerReviewsHub from './pages/CustomerReviewsHub';
@@ -7,8 +7,9 @@ import AnalyticsInsights from './pages/AnalyticsInsights';
 import StaffPasswordModal from './components/StaffPasswordModal';
 import StaffGateScreen from './components/StaffGateScreen';
 import Toast from './components/Toast';
-import { StaffAuthProvider, useStaffAuth } from './context/StaffAuthContext';
-import { api } from './api/client';
+import StaffAuthProvider from './context/StaffAuthContext';
+import { useStaffAuth } from './context/useStaffAuth';
+import { APP_CONFIG, ROUTES } from './constants';
 
 function ProtectedStaffRoute({ children, targetPath, showToast }) {
   const { isAuthenticated } = useStaffAuth();
@@ -24,12 +25,16 @@ function MainAppLayout() {
   const [searchQuery, setSearchQuery] = useState('');
   const [toast, setToast] = useState(null);
 
-  const showToast = (message, type = 'info') => {
+  useEffect(() => {
+    document.title = APP_CONFIG.pageTitle;
+  }, []);
+
+  const showToast = useCallback((message, type = 'info') => {
     setToast({ message, type });
     setTimeout(() => {
       setToast(null);
-    }, 4000);
-  };
+    }, APP_CONFIG.toastDurationMs);
+  }, []);
 
   return (
     <div className="min-h-screen bg-[#fcfaff] text-[#1a0f30] flex flex-col selection:bg-[#5122fe] selection:text-white font-sans overflow-x-hidden w-full max-w-[100vw]">
@@ -45,7 +50,7 @@ function MainAppLayout() {
         <Routes>
           {/* Public Route: Feed */}
           <Route 
-            path="/" 
+            path={ROUTES.HOME}
             element={
               <CustomerReviewsHub
                 showToast={showToast}
@@ -55,7 +60,7 @@ function MainAppLayout() {
             } 
           />
           <Route 
-            path="/feed" 
+            path={ROUTES.FEED}
             element={
               <CustomerReviewsHub
                 showToast={showToast}
@@ -65,11 +70,11 @@ function MainAppLayout() {
             } 
           />
 
-          {/* Protected Route: Moderation Queue (Requires password 12345) */}
+          {/* Protected Route: Moderation Queue */}
           <Route 
-            path="/moderation" 
+            path={ROUTES.MODERATION}
             element={
-              <ProtectedStaffRoute targetPath="/moderation" showToast={showToast}>
+              <ProtectedStaffRoute targetPath={ROUTES.MODERATION} showToast={showToast}>
                 <AdminModerationQueue
                   showToast={showToast}
                   searchQuery={searchQuery}
@@ -79,18 +84,18 @@ function MainAppLayout() {
             } 
           />
 
-          {/* Protected Route: Analytics Dashboard (Requires password 12345) */}
+          {/* Protected Route: Analytics Dashboard */}
           <Route 
-            path="/analytics" 
+            path={ROUTES.ANALYTICS}
             element={
-              <ProtectedStaffRoute targetPath="/analytics" showToast={showToast}>
+              <ProtectedStaffRoute targetPath={ROUTES.ANALYTICS} showToast={showToast}>
                 <AnalyticsInsights showToast={showToast} />
               </ProtectedStaffRoute>
             } 
           />
 
           {/* Fallback Catch-all: Redirect to Feed */}
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<Navigate to={ROUTES.HOME} replace />} />
         </Routes>
       </main>
 

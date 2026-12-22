@@ -1,11 +1,24 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useStaffAuth } from '../context/StaffAuthContext';
+import { useStaffAuth } from '../context/useStaffAuth';
+import { APP_CONFIG, ROUTES, SEARCH_CONFIG, STAFF_CONFIG } from '../constants';
 
 export default function Navbar({ onSearch, searchQuery }) {
   const [searchOpen, setSearchOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const profileRef = useRef(null);
   const navigate = useNavigate();
   const { isAuthenticated, logout } = useStaffAuth();
+
+  useEffect(() => {
+    function handleClickOutside(e) {
+      if (profileRef.current && !profileRef.current.contains(e.target)) {
+        setProfileOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   return (
     <header className="fixed top-3 sm:top-4 inset-x-0 mx-auto max-w-5xl w-[calc(100%-1.5rem)] sm:w-[calc(100%-2.5rem)] z-50">
@@ -14,26 +27,32 @@ export default function Navbar({ onSearch, searchQuery }) {
         {/* Logo (Directs to Feed) */}
         <button 
           type="button"
-          onClick={() => navigate('/')}
+          onClick={() => navigate(ROUTES.HOME)}
           className="flex items-center gap-2.5 select-none text-left focus:outline-none pl-1 group cursor-pointer"
         >
-          <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-[#5122fe] to-[#8c52ff] flex items-center justify-center text-white shadow-xs group-hover:scale-105 transition-transform">
-            <span className="material-symbols-outlined text-[17px]">rate_review</span>
+          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full overflow-hidden shrink-0 bg-[#5122fe] shadow-xs group-hover:scale-105 transition-transform">
+            <img
+              src={APP_CONFIG.logoUrl}
+              alt={APP_CONFIG.fullName}
+              className="w-full h-full object-cover scale-[1.04]"
+            />
           </div>
           <div className="flex items-center gap-2">
             <span className="font-headline font-bold text-sm sm:text-base text-slate-900 tracking-tight">
-              Pulse<span className="text-[#5122fe] font-extrabold">Review</span>
+              {APP_CONFIG.namePrimary} <span className="text-[#5122fe] font-extrabold">{APP_CONFIG.nameAccent}</span>
             </span>
-            <span className="text-[10px] font-bold text-[#5122fe] bg-purple-50 px-2 py-0.5 rounded-full border border-purple-200">
-              Shoe Hub
-            </span>
+            {APP_CONFIG.tagline && (
+              <span className="text-[10px] font-bold text-[#5122fe] bg-purple-50 px-2 py-0.5 rounded-full border border-purple-200">
+                {APP_CONFIG.tagline}
+              </span>
+            )}
           </div>
         </button>
 
         {/* Right Action Area: Search & Profile */}
         <div className="flex items-center gap-2 sm:gap-3">
           
-          {/* Sneaker Reviews Search Input */}
+          {/* Reviews Search Input */}
           <div className="relative">
             {searchOpen ? (
               <div className="flex items-center relative animate-in fade-in zoom-in-95 duration-150">
@@ -42,7 +61,7 @@ export default function Navbar({ onSearch, searchQuery }) {
                   autoFocus
                   value={searchQuery}
                   onChange={(e) => onSearch?.(e.target.value)}
-                  placeholder="Search sneaker reviews..."
+                  placeholder={SEARCH_CONFIG.navbarPlaceholder}
                   onBlur={() => !searchQuery && setSearchOpen(false)}
                   className="w-44 sm:w-64 h-8 pl-8 pr-8 rounded-full bg-purple-50/80 border border-purple-200 text-xs text-slate-800 focus:outline-none focus:bg-white focus:border-[#5122fe] transition-all placeholder:text-purple-300 font-medium"
                 />
@@ -74,40 +93,70 @@ export default function Navbar({ onSearch, searchQuery }) {
                 type="button"
                 onClick={() => setSearchOpen(true)}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-purple-50/80 hover:bg-purple-100/70 border border-purple-200/70 text-purple-900/70 hover:text-purple-950 transition-colors cursor-pointer text-xs font-semibold"
-                title="Search sneaker reviews"
+                title={SEARCH_CONFIG.navbarPlaceholder}
               >
                 <span className="material-symbols-outlined text-[16px] text-[#5122fe]">search</span>
-                <span className="hidden sm:inline">Search reviews...</span>
+                <span className="hidden sm:inline">{SEARCH_CONFIG.navbarPlaceholder}</span>
               </button>
             )}
           </div>
 
-          {/* If staff session is active, show small lock/sign-out pill */}
-          {isAuthenticated && (
-            <div className="flex items-center gap-1.5 bg-purple-100/90 pl-2.5 pr-1 py-0.5 rounded-full border border-purple-300/80 shadow-2xs">
-              <span className="text-[10px] font-bold text-[#5122fe] hidden sm:inline">
-                Staff Active
-              </span>
+          {/* Profile Button (FC Logo) with Sign Out menu when staff is active */}
+          <div className="relative" ref={profileRef}>
+            {isAuthenticated ? (
               <button
                 type="button"
-                onClick={() => {
-                  logout();
-                  navigate('/');
-                }}
-                className="w-6 h-6 rounded-full bg-white hover:bg-rose-50 hover:text-rose-600 text-purple-700 flex items-center justify-center text-[12px] transition-colors shadow-2xs cursor-pointer"
-                title="Lock / Exit Staff Mode"
+                onClick={() => setProfileOpen((prev) => !prev)}
+                className={`w-8 h-8 rounded-full overflow-hidden shrink-0 bg-[#5122fe] shadow-xs border transition-all cursor-pointer select-none ${
+                  profileOpen
+                    ? 'border-[#5122fe] ring-2 ring-[#5122fe]/25'
+                    : 'border-purple-300/60 hover:border-[#5122fe]'
+                }`}
+                title="Staff Moderator menu"
               >
-                <span className="material-symbols-outlined text-[13px]">lock</span>
+                <img
+                  src={APP_CONFIG.profileLogoUrl}
+                  alt={APP_CONFIG.fullName}
+                  className="w-full h-full object-cover scale-[1.04]"
+                />
               </button>
-            </div>
-          )}
+            ) : (
+              <div
+                className="w-8 h-8 rounded-full overflow-hidden shrink-0 bg-[#5122fe] shadow-xs border border-purple-300/40 select-none"
+                title={APP_CONFIG.fullName}
+              >
+                <img
+                  src={APP_CONFIG.profileLogoUrl}
+                  alt={APP_CONFIG.fullName}
+                  className="w-full h-full object-cover scale-[1.04]"
+                />
+              </div>
+            )}
 
-          {/* User Avatar */}
-          <div 
-            className="w-8 h-8 rounded-full bg-gradient-to-br from-[#5122fe] to-[#8c52ff] text-white text-[11px] font-bold flex items-center justify-center shadow-xs border border-purple-300/40 select-none cursor-pointer"
-            title={isAuthenticated ? 'Staff Moderator' : 'Shopper Profile'}
-          >
-            {isAuthenticated ? 'SM' : 'USR'}
+            {isAuthenticated && profileOpen && (
+              <div className="absolute right-0 mt-2.5 w-48 p-1.5 bg-white rounded-2xl border border-purple-200 shadow-xl shadow-purple-500/15 z-50 animate-in fade-in zoom-in-95 duration-100">
+                <div className="px-3 py-2 border-b border-purple-100 mb-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                    <span className="text-xs font-bold text-purple-950">{STAFF_CONFIG.activeLabel}</span>
+                  </div>
+                  <p className="text-[10px] text-purple-900/50 mt-0.5">{STAFF_CONFIG.sessionSubtitle}</p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileOpen(false);
+                    logout();
+                    navigate(ROUTES.HOME);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-left text-xs font-bold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[16px]">lock</span>
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            )}
           </div>
 
         </div>

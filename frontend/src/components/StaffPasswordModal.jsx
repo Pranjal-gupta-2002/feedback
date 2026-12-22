@@ -1,9 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useStaffAuth } from '../context/StaffAuthContext';
+import { useStaffAuth } from '../context/useStaffAuth';
 
-export default function StaffPasswordModal({ showToast }) {
-  const { authModalOpen, closeAuthModal, authenticate, pendingPath } = useStaffAuth();
+function StaffPasswordDialog({ closeAuthModal, authenticate, pendingPath, showToast }) {
   const [passcode, setPasscode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
@@ -12,17 +11,11 @@ export default function StaffPasswordModal({ showToast }) {
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (authModalOpen) {
-      setPasscode('');
-      setError('');
-      setShowPassword(false);
-      setTimeout(() => inputRef.current?.focus(), 100);
-    }
-  }, [authModalOpen]);
+    const timer = setTimeout(() => inputRef.current?.focus(), 100);
+    return () => clearTimeout(timer);
+  }, []);
 
-  if (!authModalOpen) return null;
-
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e?.preventDefault();
     setError('');
 
@@ -32,7 +25,7 @@ export default function StaffPasswordModal({ showToast }) {
     }
 
     setIsSubmitting(true);
-    const result = authenticate(passcode);
+    const result = await authenticate(passcode);
     setIsSubmitting(false);
 
     if (result.success) {
@@ -42,36 +35,31 @@ export default function StaffPasswordModal({ showToast }) {
         navigate(pendingPath);
       }
     } else {
-      setError('Incorrect password. Please enter the valid staff passcode.');
+      setError(result.error || 'Incorrect password. Please enter the valid staff passcode.');
     }
   };
 
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      {/* Backdrop */}
-      <div 
+      <div
         className="fixed inset-0 bg-purple-950/40 backdrop-blur-md transition-opacity animate-in fade-in duration-200"
         onClick={closeAuthModal}
       />
 
-      {/* Modal Dialog Card */}
-      <div 
+      <div
         className="relative bg-white w-full max-w-md rounded-3xl p-6 sm:p-7 shadow-[0_20px_60px_rgba(81,34,254,0.20)] border border-purple-200 z-10 animate-in zoom-in-95 duration-200"
         role="dialog"
         aria-modal="true"
         aria-labelledby="staff-auth-title"
       >
-        {/* Close Button */}
         <button
           type="button"
           onClick={closeAuthModal}
-          className="absolute top-5 right-5 text-purple-400 hover:text-purple-700 p-1.5 rounded-full hover:bg-purple-50 transition-colors"
+          className="absolute top-5 right-5 text-purple-400 hover:text-purple-700 p-1.5 rounded-full hover:bg-purple-50 transition-colors cursor-pointer"
         >
           <span className="material-symbols-outlined text-[20px]">close</span>
         </button>
 
-        {/* Lock Icon Header */}
         <div className="flex flex-col items-center text-center space-y-3">
           <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-[#5122fe] to-[#8c52ff] flex items-center justify-center text-white shadow-lg shadow-[#5122fe]/30 ring-4 ring-purple-100">
             <span className="material-symbols-outlined text-[28px]">lock</span>
@@ -87,12 +75,11 @@ export default function StaffPasswordModal({ showToast }) {
               Staff Authorization Required
             </h2>
             <p className="text-xs text-purple-900/60 mt-1.5 max-w-sm">
-              Moderation & Analytics portals are restricted to authorized store managers and moderators. Please enter your passcode to continue.
+              Moderation &amp; Analytics portals are restricted to authorized store managers and moderators. Please enter your passcode to continue.
             </p>
           </div>
         </div>
 
-        {/* Form */}
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>
             <label className="block text-xs font-bold text-purple-950 mb-1.5">
@@ -109,15 +96,15 @@ export default function StaffPasswordModal({ showToast }) {
                 }}
                 placeholder="Enter password..."
                 className={`w-full h-11 pl-4 pr-11 rounded-2xl bg-purple-50/60 border text-sm text-purple-950 focus:outline-none focus:bg-white transition-all font-mono tracking-wider ${
-                  error 
-                    ? 'border-rose-400 focus:border-rose-500 focus:ring-2 focus:ring-rose-200' 
+                  error
+                    ? 'border-rose-400 focus:border-rose-500 focus:ring-2 focus:ring-rose-200'
                     : 'border-purple-200 focus:border-[#5122fe] focus:ring-2 focus:ring-[#5122fe]/20'
                 }`}
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-purple-400 hover:text-purple-700 p-1"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-purple-400 hover:text-purple-700 p-1 cursor-pointer"
                 tabIndex={-1}
               >
                 <span className="material-symbols-outlined text-[18px]">
@@ -134,8 +121,6 @@ export default function StaffPasswordModal({ showToast }) {
             )}
           </div>
 
-
-          {/* Buttons */}
           <div className="flex items-center gap-2.5 pt-2">
             <button
               type="button"
@@ -148,14 +133,28 @@ export default function StaffPasswordModal({ showToast }) {
             <button
               type="submit"
               disabled={isSubmitting}
-              className="flex-1 py-2.5 px-4 rounded-2xl text-xs font-bold bg-gradient-to-r from-[#5122fe] to-[#7b4eff] hover:from-[#4316df] hover:to-[#6a3bf0] text-white shadow-md shadow-[#5122fe]/30 transition-all cursor-pointer active:scale-98 flex items-center justify-center gap-1.5"
+              className="flex-1 py-2.5 px-4 rounded-2xl text-xs font-bold bg-gradient-to-r from-[#5122fe] to-[#7b4eff] hover:from-[#4316df] hover:to-[#6a3bf0] text-white shadow-md shadow-[#5122fe]/30 transition-all cursor-pointer active:scale-98 flex items-center justify-center gap-1.5 disabled:opacity-50"
             >
-              <span>Unlock Access</span>
+              <span>{isSubmitting ? 'Verifying...' : 'Unlock Access'}</span>
               <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
             </button>
           </div>
         </form>
       </div>
     </div>
+  );
+}
+
+export default function StaffPasswordModal({ showToast }) {
+  const { authModalOpen, closeAuthModal, authenticate, pendingPath } = useStaffAuth();
+  if (!authModalOpen) return null;
+
+  return (
+    <StaffPasswordDialog
+      closeAuthModal={closeAuthModal}
+      authenticate={authenticate}
+      pendingPath={pendingPath}
+      showToast={showToast}
+    />
   );
 }

@@ -1,15 +1,16 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { useState } from 'react';
+import { STAFF_CONFIG } from '../constants';
+import { api } from '../api/client';
+import { StaffAuthContext } from './useStaffAuth';
 
-const STAFF_PASSCODE = '12345';
-const STORAGE_KEY = 'pulse_staff_auth';
+const STORAGE_KEY = STAFF_CONFIG.storageKey;
+const TOKEN_KEY = STAFF_CONFIG.tokenKey;
 
-const StaffAuthContext = createContext(null);
-
-export function StaffAuthProvider({ children }) {
+export default function StaffAuthProvider({ children }) {
   const [isAuthenticated, setIsAuthenticated] = useState(() => {
     try {
-      return sessionStorage.getItem(STORAGE_KEY) === 'true';
-    } catch (_) {
+      return sessionStorage.getItem(STORAGE_KEY) === 'true' && Boolean(sessionStorage.getItem(TOKEN_KEY));
+    } catch {
       return false;
     }
   });
@@ -17,22 +18,36 @@ export function StaffAuthProvider({ children }) {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [pendingPath, setPendingPath] = useState(null);
 
-  const authenticate = (inputPassword) => {
-    if (String(inputPassword).trim() === STAFF_PASSCODE) {
-      setIsAuthenticated(true);
-      try {
-        sessionStorage.setItem(STORAGE_KEY, 'true');
-      } catch (_) {}
-      return { success: true };
+  const authenticate = async (inputPassword) => {
+    const trimmed = String(inputPassword).trim();
+    if (!trimmed) {
+      return { success: false, error: 'Please enter the staff passcode.' };
     }
-    return { success: false, error: 'Invalid passcode. Please enter the valid staff password.' };
+    try {
+      const res = await api.verifyStaffPasscode(trimmed);
+      if (!res?.token) {
+        return { success: false, error: 'Authentication succeeded but no session token was returned.' };
+      }
+      sessionStorage.setItem(TOKEN_KEY, res.token);
+      sessionStorage.setItem(STORAGE_KEY, 'true');
+      setIsAuthenticated(true);
+      return { success: true };
+    } catch (err) {
+      return {
+        success: false,
+        error: err.message || 'Invalid passcode. Please enter the valid staff password.',
+      };
+    }
   };
 
   const logout = () => {
     setIsAuthenticated(false);
     try {
       sessionStorage.removeItem(STORAGE_KEY);
-    } catch (_) {}
+      sessionStorage.removeItem(TOKEN_KEY);
+    } catch {
+      // ignore storage access errors
+    }
   };
 
   const openAuthModal = (targetPath = null) => {
@@ -55,18 +70,9 @@ export function StaffAuthProvider({ children }) {
         openAuthModal,
         closeAuthModal,
         pendingPath,
-        STAFF_PASSCODE,
       }}
     >
       {children}
     </StaffAuthContext.Provider>
   );
-}
-
-export function useStaffAuth() {
-  const context = useContext(StaffAuthContext);
-  if (!context) {
-    throw new Error('useStaffAuth must be used within a StaffAuthProvider');
-  }
-  return context;
 }

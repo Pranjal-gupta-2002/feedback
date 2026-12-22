@@ -32,12 +32,6 @@ def serialize_doc(doc: dict) -> dict:
             formatted["images"] = [formatted["image_url"]]
         else:
             formatted["images"] = []
-            
-    # Ensure default fields
-    if "helpful_count" not in formatted:
-        formatted["helpful_count"] = 0
-    if "unhelpful_count" not in formatted:
-        formatted["unhelpful_count"] = 0
         
     return formatted
 
@@ -57,9 +51,6 @@ def init_db():
             ("sku", "text"),
             ("product_name", "text")
         ])
-
-        from .services.seed_data import seed_database
-        seed_database()
 
         print(f"MongoDB successfully initialized. Connected to: {settings.DATABASE_NAME}")
     except Exception as e:

@@ -1,18 +1,36 @@
 import datetime
 import re
 from typing import Optional, List, Dict, Any
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from bson import ObjectId
 from ..database import reviews_col, moderation_rules_col, serialize_doc
+from ..security import create_staff_token, require_staff_auth, verify_passcode
 from ..schemas.review import (
     ReviewResponse,
     ModerationAction,
     BulkModerationAction,
     ModerationRuleSchema,
-    ModerationRuleUpdate
+    ModerationRuleUpdate,
+    StaffAuthVerify
 )
 
 router = APIRouter(prefix="/moderation", tags=["Moderation"])
+
+@router.post("/verify")
+def verify_staff_passcode(payload: StaffAuthVerify):
+    """Verify staff passcode once and return a short-lived signed bearer token."""
+    if not verify_passcode(payload.passcode):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect passcode. Please enter the valid staff password.",
+        )
+    token, expires_in = create_staff_token()
+    return {
+        "authenticated": True,
+        "token": token,
+        "token_type": "bearer",
+        "expires_in": expires_in,
+    }
 
 def get_object_id_query(id_str: str):
     """Attempt ObjectId query, fallback to string matching."""
@@ -21,12 +39,10 @@ def get_object_id_query(id_str: str):
     except Exception:
         return {"$or": [{"id": id_str}, {"_id": id_str}]}
 
-@router.get("/queue")
+@router.get("/queue", dependencies=[Depends(require_staff_auth)])
 def get_moderation_queue(
     tab: str = Query("pending", pattern="^(pending|approved|flagged|escalated|rejected|all)$"),
     search: Optional[str] = Query(None),
-    sku: Optional[str] = Query(None),
-    channel: Optional[str] = Query(None),
     rating: Optional[int] = Query(None, ge=1, le=5),
     min_toxicity: Optional[float] = Query(None),
     limit: Optional[int] = Query(None, ge=1, le=100),
@@ -43,10 +59,6 @@ def get_moderation_queue(
     conditions = []
     if tab != "all":
         conditions.append({"status": tab})
-    if sku:
-        conditions.append({"sku": sku})
-    if channel:
-        conditions.append({"channel": channel})
     if rating is not None:
         conditions.append({"rating": rating})
     if min_toxicity is not None:
@@ -57,12 +69,8 @@ def get_moderation_queue(
         regex = {"$regex": search_escaped, "$options": "i"}
         conditions.append({
             "$or": [
-                {"title": regex},
                 {"body": regex},
-                {"customer_name": regex},
-                {"sku": regex},
-                {"product_name": regex},
-                {"tags": regex}
+                {"customer_name": regex}
             ]
         })
 
@@ -81,27 +89,6 @@ def get_moderation_queue(
         cursor = cursor.limit(limit)
     reviews_list = [serialize_doc(doc) for doc in cursor]
 
-    # Calculate real SLA turnaround from moderated reviews (fetch only timestamp fields)
-    moderated_cursor = reviews_col.find(
-        {"moderated_at": {"$ne": None}, "created_at": {"$ne": None}},
-        {"moderated_at": 1, "created_at": 1}
-    )
-    sla_times = []
-    for doc in moderated_cursor:
-        mod_at = doc.get("moderated_at")
-        cre_at = doc.get("created_at")
-        if isinstance(mod_at, datetime.datetime) and isinstance(cre_at, datetime.datetime):
-            diff_min = max(0.1, (mod_at - cre_at).total_seconds() / 60.0)
-            sla_times.append(diff_min)
-            
-    if sla_times:
-        sla_times.sort()
-        median_sla = round(sla_times[len(sla_times) // 2], 1)
-    else:
-        median_sla = 0.0
-
-    auto_clear_rate = round((approved_count / max(1, total_count)) * 100, 1) if total_count > 0 else 0.0
-
     return {
         "metrics": {
             "pending_count": pending_count,
@@ -109,14 +96,12 @@ def get_moderation_queue(
             "flagged_count": flagged_count,
             "escalated_count": escalated_count,
             "rejected_count": rejected_count,
-            "total_count": total_count,
-            "median_sla_minutes": median_sla,
-            "auto_clear_rate": auto_clear_rate
+            "total_count": total_count
         },
         "reviews": reviews_list
     }
 
-@router.post("/reviews/{review_id}/action", response_model=ReviewResponse)
+@router.post("/reviews/{review_id}/action", response_model=ReviewResponse, dependencies=[Depends(require_staff_auth)])
 def execute_moderation_action(
     review_id: str,
     action_in: ModerationAction
@@ -159,7 +144,7 @@ def execute_moderation_action(
 
     return serialize_doc(updated)
 
-@router.post("/bulk-action")
+@router.post("/bulk-action", dependencies=[Depends(require_staff_auth)])
 def execute_bulk_moderation(
     bulk_in: BulkModerationAction
 ):
@@ -201,7 +186,7 @@ def execute_bulk_moderation(
 
     return {"updated_count": res.modified_count, "target_status": target_status}
 
-@router.get("/rules", response_model=ModerationRuleSchema)
+@router.get("/rules", response_model=ModerationRuleSchema, dependencies=[Depends(require_staff_auth)])
 def get_moderation_rules():
     rule = moderation_rules_col.find_one({"is_active": True})
     if not rule:
@@ -220,7 +205,7 @@ def get_moderation_rules():
         rule["_id"] = res.inserted_id
     return serialize_doc(rule)
 
-@router.put("/rules", response_model=ModerationRuleSchema)
+@router.put("/rules", response_model=ModerationRuleSchema, dependencies=[Depends(require_staff_auth)])
 def update_moderation_rules(rule_in: ModerationRuleUpdate):
     update_data = {}
     if rule_in.min_rating_for_auto_approve is not None:

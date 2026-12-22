@@ -1,15 +1,17 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useStaffAuth } from '../context/StaffAuthContext';
+import { useStaffAuth } from '../context/useStaffAuth';
+import { ROUTES } from '../constants';
 
 export default function StaffGateScreen({ targetPath, showToast }) {
   const { authenticate } = useStaffAuth();
   const [passcode, setPasscode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const navigate = useNavigate();
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e?.preventDefault();
     setError('');
 
@@ -18,22 +20,22 @@ export default function StaffGateScreen({ targetPath, showToast }) {
       return;
     }
 
-    const result = authenticate(passcode);
+    setIsSubmitting(true);
+    const result = await authenticate(passcode);
+    setIsSubmitting(false);
+
     if (result.success) {
       showToast?.('Staff authorization confirmed! Access granted.', 'success');
-      // Authenticated state is reactive; the protected route will immediately render its children.
     } else {
-      setError('Incorrect passcode. Please enter the valid staff password.');
+      setError(result.error || 'Incorrect passcode. Please enter the valid staff password.');
     }
   };
 
-
-  const pageName = targetPath?.includes('moderation') ? 'Moderation Queue' : 'Executive Analytics';
+  const pageName = targetPath?.includes('moderation') ? 'Moderation Queue' : 'Analytics';
 
   return (
     <div className="min-h-[70vh] flex items-center justify-center px-4 py-12">
       <div className="w-full max-w-md bg-white rounded-3xl p-7 sm:p-8 shadow-[0_20px_60px_rgba(81,34,254,0.12)] border border-purple-200 text-center space-y-6 animate-in zoom-in-95 duration-200">
-        
         {/* Shield Icon */}
         <div className="mx-auto w-16 h-16 rounded-3xl bg-gradient-to-tr from-[#5122fe] to-[#8c52ff] flex items-center justify-center text-white shadow-xl shadow-[#5122fe]/30 ring-8 ring-purple-100">
           <span className="material-symbols-outlined text-[32px]">shield_person</span>
@@ -69,15 +71,15 @@ export default function StaffGateScreen({ targetPath, showToast }) {
                 }}
                 placeholder="Enter staff password..."
                 className={`w-full h-11 pl-4 pr-11 rounded-2xl bg-purple-50/60 border text-sm text-purple-950 focus:outline-none focus:bg-white transition-all font-mono tracking-wider ${
-                  error 
-                    ? 'border-rose-400 focus:border-rose-500 focus:ring-2 focus:ring-rose-200' 
+                  error
+                    ? 'border-rose-400 focus:border-rose-500 focus:ring-2 focus:ring-rose-200'
                     : 'border-purple-200 focus:border-[#5122fe] focus:ring-2 focus:ring-[#5122fe]/20'
                 }`}
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-purple-400 hover:text-purple-700 p-1"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-purple-400 hover:text-purple-700 p-1 cursor-pointer"
                 tabIndex={-1}
               >
                 <span className="material-symbols-outlined text-[18px]">
@@ -94,20 +96,20 @@ export default function StaffGateScreen({ targetPath, showToast }) {
             )}
           </div>
 
-
           {/* Action Buttons */}
           <div className="flex flex-col gap-2 pt-2">
             <button
               type="submit"
-              className="w-full py-3 px-4 rounded-2xl text-xs font-bold bg-gradient-to-r from-[#5122fe] to-[#7b4eff] hover:from-[#4316df] hover:to-[#6a3bf0] text-white shadow-md shadow-[#5122fe]/30 transition-all cursor-pointer active:scale-98 flex items-center justify-center gap-2"
+              disabled={isSubmitting}
+              className="w-full py-3 px-4 rounded-2xl text-xs font-bold bg-gradient-to-r from-[#5122fe] to-[#7b4eff] hover:from-[#4316df] hover:to-[#6a3bf0] text-white shadow-md shadow-[#5122fe]/30 transition-all cursor-pointer active:scale-98 flex items-center justify-center gap-2 disabled:opacity-50"
             >
               <span className="material-symbols-outlined text-[17px]">lock_open</span>
-              <span>Authorize & Access {pageName}</span>
+              <span>{isSubmitting ? 'Verifying...' : `Authorize & Access ${pageName}`}</span>
             </button>
 
             <button
               type="button"
-              onClick={() => navigate('/')}
+              onClick={() => navigate(ROUTES.HOME)}
               className="w-full py-2.5 px-4 rounded-2xl text-xs font-bold text-purple-900/70 hover:text-purple-950 hover:bg-purple-50 border border-purple-200/80 transition-all cursor-pointer flex items-center justify-center gap-1.5"
             >
               <span className="material-symbols-outlined text-[16px]">arrow_back</span>
@@ -115,7 +117,6 @@ export default function StaffGateScreen({ targetPath, showToast }) {
             </button>
           </div>
         </form>
-
       </div>
     </div>
   );

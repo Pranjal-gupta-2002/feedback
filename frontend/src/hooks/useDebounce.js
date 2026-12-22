@@ -2,18 +2,14 @@ import { useState, useEffect } from 'react';
 
 /**
  * Custom hook to debounce any fast-changing value (such as search inputs).
- * @param {any} value - The input value to debounce
- * @param {number} delay - Debounce delay in milliseconds (default: 350ms)
- * @returns {any} The debounced value
+ * When cleared to '', returns '' immediately without waiting for the timer.
  */
 export function useDebounce(value, delay = 350) {
   const [debouncedValue, setDebouncedValue] = useState(value);
 
   useEffect(() => {
-    // If input is cleared immediately, reset debounced value without delay for instant responsiveness
     if (value === '') {
-      setDebouncedValue('');
-      return;
+      return undefined;
     }
 
     const handler = setTimeout(() => {
@@ -25,7 +21,7 @@ export function useDebounce(value, delay = 350) {
     };
   }, [value, delay]);
 
-  return debouncedValue;
+  return value === '' ? '' : debouncedValue;
 }
 
 export default useDebounce;

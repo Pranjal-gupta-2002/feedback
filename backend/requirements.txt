@@ -6,3 +6,4 @@ pydantic>=2.8.0
 python-multipart>=0.0.9
 python-dotenv>=1.0.0
 cloudinary>=1.41.0
+PyJWT>=2.9.0

@@ -18,12 +18,12 @@ RISK_KEYWORDS = {
     "hazard", "poison", "illegal", "death", "toxic"
 }
 
-def analyze_review_trust(title: str, body: str, rating: int, verified: bool, rule: Optional[Any] = None) -> Tuple[str, float, float, float, str]:
+def analyze_review_trust(body: str, rating: int, rule: Optional[Any] = None) -> Tuple[str, float, float, float, str]:
     """
     Returns:
     (sentiment_label, sentiment_score, toxicity_score, spam_score, suggested_status)
     """
-    combined_text = f"{title} {body}".lower()
+    combined_text = body.lower()
     words = re.findall(r"\b\w+\b", combined_text)
     
     pos_count = sum(1 for w in words if w in POSITIVE_WORDS)
@@ -76,7 +76,7 @@ def analyze_review_trust(title: str, body: str, rating: int, verified: bool, rul
         base_toxicity += 0.40 * risk_count
     if neg_count > 2 and rating <= 2:
         base_toxicity += 0.15
-    if re.search(r"[A-Z]{5,}", f"{title} {body}"):
+    if re.search(r"[A-Z]{5,}", body):
         base_toxicity += 0.05  # excessive caps
     toxicity_score = max(0.01, min(0.98, round(base_toxicity, 2)))
     
